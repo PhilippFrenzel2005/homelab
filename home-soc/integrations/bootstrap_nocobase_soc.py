@@ -2014,7 +2014,7 @@ def _ensure_pages(client: NocoBaseClient, *, rebuild: bool = False) -> None:
                 (
                     "SOC Command",
                     [
-                        _make_iframe_block("/soc-widgets/pipeline", height="590px"),
+                        _make_iframe_block("/soc-widgets/pipeline", height="335px"),
                         _make_table_block(
                             client,
                             "soc_response_actions",
@@ -2062,7 +2062,7 @@ def _ensure_pages(client: NocoBaseClient, *, rebuild: bool = False) -> None:
                 (
                     "Threat Radar",
                     [
-                        _make_iframe_block("/soc-widgets/radar", height="1060px"),
+                        _make_iframe_block("/soc-widgets/radar", height="840px"),
                     ],
                 )
             ],
@@ -2074,7 +2074,7 @@ def _ensure_pages(client: NocoBaseClient, *, rebuild: bool = False) -> None:
                 (
                     "Kanban Board",
                     [
-                        _make_iframe_block("/soc-widgets/cases", height="265px"),
+                        _make_iframe_block("/soc-widgets/cases", height="135px"),
                         _make_kanban_block(client),
                     ],
                 ),
@@ -2102,7 +2102,7 @@ def _ensure_pages(client: NocoBaseClient, *, rebuild: bool = False) -> None:
                 (
                     "Open Alerts",
                     [
-                        _make_iframe_block("/soc-widgets/alerts", height="575px"),
+                        _make_iframe_block("/soc-widgets/alerts", height="375px"),
                         _make_table_block(
                             client,
                             "soc_alerts",
@@ -2171,7 +2171,7 @@ def _ensure_pages(client: NocoBaseClient, *, rebuild: bool = False) -> None:
                 (
                     "IOCs & Threat Intel",
                     [
-                        _make_iframe_block("/soc-widgets/iocs", height="420px"),
+                        _make_iframe_block("/soc-widgets/iocs", height="275px"),
                         _make_table_block(
                             client,
                             "soc_observables",
@@ -2203,7 +2203,7 @@ def _ensure_pages(client: NocoBaseClient, *, rebuild: bool = False) -> None:
                 (
                     "Playbook Deck & Live Hunt",
                     [
-                        _make_iframe_block("/soc-widgets/playbooks", height="740px"),
+                        _make_iframe_block("/soc-widgets/playbooks", height="540px"),
                     ],
                 ),
                 (

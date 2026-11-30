@@ -84,11 +84,11 @@ def test_soc_widgets_render_live_pipeline_and_radar_html() -> None:
     playbooks_html = widgets.render_playbooks_widget_html()
     assert "/soc-portal-api/soc-workbench/live" in pipe_html
     assert "/soc-portal-api/actions/simulate-t1-alert" in pipe_html
-    assert "deepseek/deepseek-v4.1-flash" in pipe_html
+    assert "deepseek-v4.1-flash" in pipe_html
     assert "/soc-portal-api/actions/grr-triage" in radar_html
     assert "MITRE ATT&amp;CK" in radar_html
-    assert "Live Case Lifecycle Pipeline" in cases_html
-    assert "Live Alert Signal Pipeline" in alerts_html
+    assert "Case Flow" in cases_html
+    assert "Open Signals" in alerts_html
     assert "/soc-portal-api/actions/ioc-lookup" in iocs_html
     assert "/soc-portal-api/actions/drilldown-run" in playbooks_html
 
