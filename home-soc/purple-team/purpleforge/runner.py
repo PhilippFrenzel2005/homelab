@@ -125,7 +125,7 @@ def _trigger_grr_proof_flow(host_name: str, *, grr_url: str) -> tuple[str, str]:
             fid = str(json.loads(praw).get("flowId") or "")
             if not fid:
                 return "", ""
-            return fid, f"https://velo.frenzel.lol/v2/clients/{cid}/flows/{fid}"
+            return fid, f"https://grr.frenzel.lol/v2/clients/{cid}/flows/{fid}"
     except (httpx.HTTPError, ValueError, OSError):
         return "", ""
 

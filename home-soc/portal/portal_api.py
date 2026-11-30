@@ -24,7 +24,7 @@ from typing import Any
 
 ENV_PATH = Path("/srv/soc/.env")
 GRR_BASE_URL = os.environ.get("SOC_GRR_API_URL", "http://127.0.0.1:8899").rstrip("/")
-GRR_PUBLIC_URL = os.environ.get("SOC_GRR_PUBLIC_URL", "https://velo.frenzel.lol").rstrip("/")
+GRR_PUBLIC_URL = os.environ.get("SOC_GRR_PUBLIC_URL", "https://grr.frenzel.lol").rstrip("/")
 RANGECTL_BIN = "/root/homelab/home-soc/.venv/bin/rangectl"
 PURPLE_BIN = "/root/homelab/home-soc/.venv/bin/soc-purple"
 PURPLE_RUNS_JSONL = Path("/srv/soc/data/purple-runs.jsonl")

@@ -307,7 +307,7 @@ def build_mcp_soc_server() -> MCPServer:
                         "system": os_info.get("system"),
                         "release": os_info.get("release"),
                         "last_seen_us": item.get("lastSeenAt"),
-                        "ui_url": f"https://velo.frenzel.lol/v2/clients/{item.get('clientId')}",
+                        "ui_url": f"https://grr.frenzel.lol/v2/clients/{item.get('clientId')}",
                     }
                 )
             return json.dumps({"count": len(clients), "clients": clients}, indent=2)
@@ -354,7 +354,7 @@ def build_mcp_soc_server() -> MCPServer:
                     "flow_id": fid,
                     "flow_name": flow.get("name", safe_flow),
                     "state": flow.get("state"),
-                    "ui_url": f"https://velo.frenzel.lol/v2/clients/{client_id}/flows/{fid}",
+                    "ui_url": f"https://grr.frenzel.lol/v2/clients/{client_id}/flows/{fid}",
                 },
                 indent=2,
             )

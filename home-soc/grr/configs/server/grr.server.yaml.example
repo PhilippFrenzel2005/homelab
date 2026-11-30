@@ -3,7 +3,7 @@ Server.fleetspeak_server: fleetspeak-admin:4444
 Server.fleetspeak_message_listen_address: grr-fleetspeak-frontend:11111
 
 AdminUI.csrf_secret_key: CHANGE_ME
-AdminUI.url: https://velo.frenzel.lol
+AdminUI.url: https://grr.frenzel.lol
 AdminUI.bind: 0.0.0.0
 
 API.DefaultRouter: ApiCallRouterWithoutChecks

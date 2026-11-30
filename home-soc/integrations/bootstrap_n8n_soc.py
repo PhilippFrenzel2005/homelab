@@ -162,7 +162,7 @@ const isWinRmOrPs = ruleLow.includes('winrm') || ruleLow.includes('powershell') 
 const isSshOrSudo = ruleLow.includes('ssh') || ruleLow.includes('sudo') || ruleLow.includes('brute');
 const isNetwork = ruleLow.includes('suricata') || ruleLow.includes('ids') || ruleLow.includes('network') || ruleLow.includes('c2');
 
-const veloUrl = `https://velo.frenzel.lol/app/index.html#/search/${encodeURIComponent(host)}`;
+const grrUrl = `https://grr.frenzel.lol/v2/clients?q=${encodeURIComponent(host)}`;
 const secHostUrl = `https://elastic.frenzel.lol/app/security/hosts/events`;
 const secNetUrl = `https://elastic.frenzel.lol/app/security/network/flows`;
 
@@ -177,7 +177,7 @@ if (isYara) {
     `[Alert Flyout](${kibanaUrl})`,
     `[YARA & File Dashboard](${primaryDashUrl})`,
     `[Process Timeline](${secondaryDashUrl})`,
-    `[GRR](${veloUrl})`,
+    `[GRR](${grrUrl})`,
   ];
 } else if (isAdIdentity) {
   primaryDashUrl = mkDash('soc-pivot-ad-identity', hostKql, 'now-24h');
@@ -186,7 +186,7 @@ if (isYara) {
     `[Alert Flyout](${kibanaUrl})`,
     `[AD Identity Dashboard](${primaryDashUrl})`,
     `[Windows User Logons](${secondaryDashUrl})`,
-    `[GRR](${veloUrl})`,
+    `[GRR](${grrUrl})`,
   ];
 } else if (isSshOrSudo) {
   primaryDashUrl = mkDash('system-5517a150-f9ce-11e6-8115-a7c18106d86a', hostKql, 'now-24h');
@@ -195,7 +195,7 @@ if (isYara) {
     `[Alert Flyout](${kibanaUrl})`,
     `[SSH Login Dashboard](${primaryDashUrl})`,
     `[Sudo Commands](${secondaryDashUrl})`,
-    `[GRR](${veloUrl})`,
+    `[GRR](${grrUrl})`,
   ];
 } else if (isNetwork) {
   primaryDashUrl = mkDash('soc-pivot-suricata-network', netKql, 'now-24h');
@@ -204,7 +204,7 @@ if (isYara) {
     `[Alert Flyout](${kibanaUrl})`,
     `[Suricata IDS Dashboard](${primaryDashUrl})`,
     `[Elastic Network Flows](${secondaryDashUrl})`,
-    `[GRR](${veloUrl})`,
+    `[GRR](${grrUrl})`,
   ];
 } else if (isWinRmOrPs) {
   primaryDashUrl = mkDash('soc-pivot-process-exfil', hostKql, 'now-24h');
@@ -213,7 +213,7 @@ if (isYara) {
     `[Alert Flyout](${kibanaUrl})`,
     `[Process & Lateral Dashboard](${primaryDashUrl})`,
     `[PowerShell Overview](${secondaryDashUrl})`,
-    `[GRR](${veloUrl})`,
+    `[GRR](${grrUrl})`,
   ];
 } else {
   primaryDashUrl = mkDash('soc-pivot-process-exfil', hostKql, 'now-24h');
@@ -222,7 +222,7 @@ if (isYara) {
     `[Alert Flyout](${kibanaUrl})`,
     `[Process & Exfil Dashboard](${primaryDashUrl})`,
     `[Syslog Activity](${secondaryDashUrl})`,
-    `[GRR](${veloUrl})`,
+    `[GRR](${grrUrl})`,
   ];
 }
 const pivotsMd = pivots.join(' · ');

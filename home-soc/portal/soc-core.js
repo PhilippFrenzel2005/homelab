@@ -2,7 +2,7 @@
 (function (global) {
   'use strict';
 
-  const GRR_URL = 'https://velo.frenzel.lol/';
+  const GRR_URL = 'https://grr.frenzel.lol/';
 
   const APPS = [
     // Home SOC — Detection & SIEM
@@ -12,7 +12,7 @@
     { id: 'detector_bus', section: 'soc', name: 'OCSF Detector Bus', short: 'Detector Bus', url: 'https://detector.frenzel.lol/healthz', domain: 'detector.frenzel.lol', group: 'Detection & SIEM', tag: 'Neural Bus', desc: '4-lane provenance window assembler & streaming verdict API for Jev models.', auth: 'JSON API', metric: (s) => s.detector_bus?.ok ? `${fmt(s.detector_bus.recent_verdicts)} verdicts` : 'offline' },
 
     // Home SOC — DFIR & Malware (GRR first!)
-    { id: 'grr', section: 'soc', name: 'GRR Rapid Response', short: 'GRR DFIR', url: GRR_URL, domain: 'velo.frenzel.lol', group: 'DFIR & Malware', tag: 'Live DFIR', desc: 'Google GRR + Fleetspeak live forensics, process/netstat inspection & fleet artifact hunts.', auth: '0-Click Authelia', metric: (s) => s.grr?.ok ? `${fmt(s.grr.online_count ?? s.grr.clients_count ?? 0)}/${fmt(s.grr.clients_count ?? 0)} online` : 'offline' },
+    { id: 'grr', section: 'soc', name: 'GRR Rapid Response', short: 'GRR DFIR', url: GRR_URL, domain: 'grr.frenzel.lol', group: 'DFIR & Malware', tag: 'Live DFIR', desc: 'Google GRR + Fleetspeak live forensics, process/netstat inspection & fleet artifact hunts.', auth: '0-Click Authelia', metric: (s) => s.grr?.ok ? `${fmt(s.grr.online_count ?? s.grr.clients_count ?? 0)}/${fmt(s.grr.clients_count ?? 0)} online` : 'offline' },
     { id: 'cape', section: 'soc', name: 'CAPEv2 Sandbox', short: 'CAPEv2', url: 'https://cape.frenzel.lol/', domain: 'cape.frenzel.lol', group: 'DFIR & Malware', tag: 'Malware Lab', desc: 'KVM automated malware detonation, payload unpacking & YARA reports on win-ws01.', auth: '0-Click Authelia', metric: (s) => s.cape?.ok ? 'KVM ready' : 'offline' },
 
     // Home SOC — Visibility & Intel
