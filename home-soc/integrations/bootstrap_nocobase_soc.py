@@ -1181,7 +1181,7 @@ def _make_case_investigation_drawer(client: NocoBaseClient) -> dict[str, Any]:
         "case_id": "{{currentRecord.id}}",
         "case_key": "{{currentRecord.case_key}}",
         "host_name": "{{currentRecord.host_name}}",
-        "client_id": "{{currentRecord.grr_client_id}}",
+        "grr_client_id": "{{currentRecord.grr_client_id}}",
     }
     action_bar_props: dict[str, Any] = {
         "ai_triage": _make_custom_req_btn(
@@ -1814,6 +1814,23 @@ def _make_kanban_block(client: NocoBaseClient) -> dict[str, Any]:
     }
 
 
+def _make_iframe_block(url: str, *, height: str = "520px") -> dict[str, Any]:
+    return {
+        "_isJSONSchemaObject": True,
+        "version": "2.0",
+        "type": "void",
+        "x-settings": "blockSettings:iframe",
+        "x-decorator": "BlockItem",
+        "x-decorator-props": {"name": "iframe"},
+        "x-component": "Iframe",
+        "x-component-props": {
+            "mode": "url",
+            "url": url,
+            "height": height,
+        },
+    }
+
+
 def _make_markdown_banner(title: str, md_text: str) -> dict[str, Any]:
     return {
         "_isJSONSchemaObject": True,
@@ -1886,6 +1903,7 @@ def _ensure_pages(client: NocoBaseClient, *, rebuild: bool = False) -> None:
             title="Approve & Execute",
             action_type="approve_response_action",
             payload_data={
+                "action_id": "{{currentRecord.id}}",
                 "response_action_id": "{{currentRecord.id}}",
                 "target_action_type": "{{currentRecord.action_type}}",
                 "case_id": "{{currentRecord.case_id}}",
@@ -1902,6 +1920,7 @@ def _ensure_pages(client: NocoBaseClient, *, rebuild: bool = False) -> None:
             title="Reject",
             action_type="reject_response_action",
             payload_data={
+                "action_id": "{{currentRecord.id}}",
                 "response_action_id": "{{currentRecord.id}}",
                 "approved_by": "{{currentUser.nickname}}",
             },
@@ -1932,7 +1951,7 @@ def _ensure_pages(client: NocoBaseClient, *, rebuild: bool = False) -> None:
             payload_data={
                 "case_id": "{{currentRecord.id}}",
                 "host_name": "{{currentRecord.host_name}}",
-                "client_id": "{{currentRecord.grr_client_id}}",
+                "grr_client_id": "{{currentRecord.grr_client_id}}",
             },
             success_msg="GRR ListProcesses launched",
             as_link=True,
@@ -1976,6 +1995,7 @@ def _ensure_pages(client: NocoBaseClient, *, rebuild: bool = False) -> None:
             action_type="opencti_enrich",
             payload_data={
                 "observable_id": "{{currentRecord.id}}",
+                "value": "{{currentRecord.value}}",
                 "target_value": "{{currentRecord.value}}",
                 "ioc_type": "{{currentRecord.ioc_type}}",
                 "case_id": "{{currentRecord.case_id}}",
@@ -1994,22 +2014,12 @@ def _ensure_pages(client: NocoBaseClient, *, rebuild: bool = False) -> None:
                 (
                     "SOC Command",
                     [
-                        _make_markdown_banner(
-                            "Homelab SOC Workbench — T1 Auto-Triage + Sentinel T2 AI + n8n Adaptive Response",
-                            (
-                                "**Live Pipeline:** Elastic Security & Defend → n8n Correlated Intake → **T1 Escalating AI Agent** "
-                                "(`deepseek/deepseek-v4.1-flash` with Elastic, Elastic Defend EDR, OpenCTI & Internet research) → "
-                                "**Tier-2 Approvals** & **Sentinel AI Worker** (`/soc/mcp`: GRR DFIR + ClickHouse OCSF).\n\n"
-                                "Quick Links: [HomeLab](https://lab.frenzel.lol/) · [SOC Topology](https://soc.frenzel.lol/) · "
-                                "[GRR DFIR](https://grr.frenzel.lol/) · [Elastic Security](https://elastic.frenzel.lol/app/security) · "
-                                "[n8n SOAR](https://n8n.frenzel.lol/) · [OpenCTI](https://cti.frenzel.lol/)"
-                            ),
-                        ),
+                        _make_iframe_block("/soc-widgets/pipeline", height="590px"),
                         _make_table_block(
                             client,
                             "soc_response_actions",
                             "Pending Tier-2 Containment Approvals",
-                            ["action_type", "tier", "status", "target_host", "requested_by", "reason", "requested_at"],
+                            ["action_type", "tier", "status", "target_host", "requested_by", "result_summary", "createdAt"],
                             drawer_fields=[
                                 "action_type",
                                 "tier",
@@ -2041,6 +2051,18 @@ def _ensure_pages(client: NocoBaseClient, *, rebuild: bool = False) -> None:
                             row_actions=case_row_actions,
                             page_size=20,
                         ),
+                    ],
+                )
+            ],
+        ),
+        (
+            "Threat Radar",
+            "DeploymentUnitOutlined",
+            [
+                (
+                    "Threat Radar",
+                    [
+                        _make_iframe_block("/soc-widgets/radar", height="1060px"),
                     ],
                 )
             ],

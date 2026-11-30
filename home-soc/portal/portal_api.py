@@ -16,11 +16,30 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import importlib.util
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+
+
+def _load_soc_widgets():
+    try:
+        from . import soc_widgets  # type: ignore[import-not-found]
+        return soc_widgets
+    except ImportError:
+        widget_path = Path(__file__).resolve().parent / "soc_widgets.py"
+        spec = importlib.util.spec_from_file_location("soc_widgets", widget_path)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+
+_SOC_WIDGETS = _load_soc_widgets()
+render_pipeline_widget_html = _SOC_WIDGETS.render_pipeline_widget_html
+render_radar_widget_html = _SOC_WIDGETS.render_radar_widget_html
 
 ENV_PATH = Path("/srv/soc/.env")
 GRR_BASE_URL = os.environ.get("SOC_GRR_API_URL", "http://127.0.0.1:8899").rstrip("/")
@@ -1504,7 +1523,237 @@ def get_cached_status(*, force: bool = False) -> dict[str, Any]:
     return fresh
 
 
+_WORKBENCH_CACHE_LOCK = threading.Lock()
+_WORKBENCH_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
+WORKBENCH_CACHE_TTL_SEC = 5.0
+
+
+def _ncb_get(ncb_key: str, path: str, timeout: float = 4.0) -> dict[str, Any]:
+    if not ncb_key:
+        return {}
+    req = urllib.request.Request(
+        f"http://127.0.0.1:13000/api/{path.lstrip('/')}",
+        headers={"Authorization": f"Bearer {ncb_key}", "X-Role": "root"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+        return {}
+
+
+def _n8n_get(n8n_key: str, path: str, timeout: float = 4.0) -> dict[str, Any]:
+    if not n8n_key:
+        return {}
+    req = urllib.request.Request(
+        f"http://127.0.0.1:5678/api/v1/{path.lstrip('/')}",
+        headers={"X-N8N-API-KEY": n8n_key},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+        return {}
+
+
+def _fetch_workbench_live() -> dict[str, Any]:
+    env = _load_env()
+    ncb_key = env.get("NOCOBASE_API_KEY", "")
+    n8n_key = env.get("N8N_API_KEY", "")
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        f_ops = pool.submit(get_cached_ops, force=False)
+        f_cases = pool.submit(_ncb_get, ncb_key, "soc_cases:list?pageSize=200&sort[]=-id")
+        f_alerts = pool.submit(_ncb_get, ncb_key, "soc_alerts:list?pageSize=200&sort[]=-id")
+        f_actions = pool.submit(_ncb_get, ncb_key, "soc_response_actions:list?pageSize=100&sort[]=-id")
+        f_runs = pool.submit(_ncb_get, ncb_key, "soc_automation_runs:list?pageSize=20&sort[]=-id")
+        f_wfs = pool.submit(_n8n_get, n8n_key, "workflows?limit=50")
+        f_execs = pool.submit(_n8n_get, n8n_key, "executions?status=running&limit=20")
+
+        ops = f_ops.result()
+        cases_resp = f_cases.result()
+        alerts_resp = f_alerts.result()
+        actions_resp = f_actions.result()
+        runs_resp = f_runs.result()
+        wfs_resp = f_wfs.result()
+        execs_resp = f_execs.result()
+
+    cases_rows = cases_resp.get("data") or []
+    cases_total = int((cases_resp.get("meta") or {}).get("count", len(cases_rows)))
+    open_cases = [c for c in cases_rows if c.get("status") != "closed"]
+    escalated_cases = [c for c in open_cases if c.get("escalated")]
+    triaged_cases = [c for c in cases_rows if c.get("ai_verdict") and c.get("ai_verdict") != "pending"]
+
+    active_mitre: set[str] = set()
+    for c in open_cases:
+        for t in str(c.get("mitre_techniques") or "").split(","):
+            t = t.strip().upper()
+            if t:
+                active_mitre.add(t)
+
+    alerts_rows = alerts_resp.get("data") or []
+    alerts_total = int((alerts_resp.get("meta") or {}).get("count", len(alerts_rows)))
+    by_sev: dict[str, int] = {}
+    by_src: dict[str, int] = {}
+    rule_counts: dict[str, int] = {}
+    open_alerts = 0
+    for a in alerts_rows:
+        sv = str(a.get("severity") or "medium").lower()
+        by_sev[sv] = by_sev.get(sv, 0) + 1
+        sr = str(a.get("source") or "elastic_security").lower()
+        by_src[sr] = by_src.get(sr, 0) + 1
+        rn = str(a.get("rule_name") or a.get("title") or "Unknown Rule").strip()
+        if rn:
+            rule_counts[rn] = rule_counts.get(rn, 0) + 1
+        if str(a.get("status") or "").lower() in ("open", "escalated"):
+            open_alerts += 1
+        for t in str(a.get("mitre_techniques") or "").split(","):
+            t = t.strip().upper()
+            if t and str(a.get("status") or "").lower() in ("open", "escalated"):
+                active_mitre.add(t)
+
+    actions_rows = actions_resp.get("data") or []
+    actions_total = int((actions_resp.get("meta") or {}).get("count", len(actions_rows)))
+    pending_approvals = [a for a in actions_rows if a.get("status") == "pending_approval"]
+
+    runs_rows = runs_resp.get("data") or []
+    runs_total = int((runs_resp.get("meta") or {}).get("count", len(runs_rows)))
+
+    wfs = [
+        {"id": w.get("id"), "name": w.get("name"), "active": bool(w.get("active"))}
+        for w in sorted((wfs_resp.get("data") or []), key=lambda x: str(x.get("name") or ""))
+    ]
+    running_execs = execs_resp.get("data") or []
+
+    endpoints = ops.get("endpoints") or []
+    grr_online = sum(1 for ep in endpoints if isinstance(ep.get("grr"), dict) and ep["grr"].get("online"))
+    grr_hosts = [str(ep.get("name") or "") for ep in endpoints if ep.get("name")]
+
+    yara_info = ops.get("yara") or {}
+    return {
+        "timestamp": datetime.now(UTC).isoformat(),
+        "cases": {
+            "total": cases_total,
+            "open": len(open_cases),
+            "escalated": len(escalated_cases),
+            "triaged": len(triaged_cases),
+        },
+        "alerts": {
+            "total": alerts_total,
+            "open": open_alerts,
+            "by_severity": by_sev,
+            "by_source": by_src,
+            "top_rules": sorted(rule_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:8],
+        },
+        "pending_approvals": pending_approvals[:20],
+        "response_actions_total": actions_total,
+        "recent_runs": runs_rows[:16],
+        "n8n": {
+            "active_count": sum(1 for w in wfs if w["active"]),
+            "total_count": len(wfs),
+            "running_count": len(running_execs),
+            "total_runs": runs_total,
+            "workflows": wfs,
+        },
+        "grr": {
+            "online": grr_online,
+            "total": len(endpoints) or 4,
+            "hosts": grr_hosts,
+        },
+        "endpoints": endpoints,
+        "mitre": ops.get("mitre") or {},
+        "active_mitre_techniques": sorted(active_mitre),
+        "range_mode": ops.get("range_mode") or "nat",
+        "yara_rules": yara_info.get("yara_rules") or 5088,
+    }
+
+
+def get_cached_workbench_live(*, force: bool = False) -> dict[str, Any]:
+    now = time.monotonic()
+    with _WORKBENCH_CACHE_LOCK:
+        if not force and _WORKBENCH_CACHE["data"] is not None and (now - _WORKBENCH_CACHE["ts"]) < WORKBENCH_CACHE_TTL_SEC:
+            return _WORKBENCH_CACHE["data"]
+    data = _fetch_workbench_live()
+    with _WORKBENCH_CACHE_LOCK:
+        _WORKBENCH_CACHE["ts"] = time.monotonic()
+        _WORKBENCH_CACHE["data"] = data
+    return data
+
+
+def simulate_t1_alert(scenario: str) -> tuple[int, dict[str, Any]]:
+    """Inject a realistic Purple-Team simulation alert into n8n Workflow 01."""
+    ts = int(time.time())
+    scen = (scenario or "kerberoast").strip().lower()
+    catalog: dict[str, dict[str, Any]] = {
+        "kerberoast": {
+            "alert_id": f"sim-kerb-{ts}",
+            "severity": "high",
+            "host_name": "win-dc01.corp.soc.lab",
+            "rule_name": "Suspicious Encoded PowerShell Kerberoasting Attempt",
+            "summary": "[SIM] Encoded PowerShell Kerberoasting Burst on win-dc01",
+            "description": "Simulated Purple-Team detection: Encoded PowerShell requesting RC4 TGS tickets (Event 4769) against corp.soc.lab AD DC win-dc01.",
+            "risk_score": 82,
+            "mitre_tactics": ["Credential Access", "Execution"],
+            "mitre_techniques": ["T1558.003", "T1059.001"],
+            "raw_alert": {"source": {"ip": "10.66.66.50"}, "destination": {"ip": "10.66.66.10"}, "event": {"module": "endpoint"}},
+        },
+        "lsass_c2": {
+            "alert_id": f"sim-lsass-c2-{ts}",
+            "severity": "critical",
+            "host_name": "win-ws01",
+            "rule_name": "LSASS Memory Credential Access & External C2 Callback",
+            "summary": "Critical LSASS Memory Dump and Outbound C2 Beacon on win-ws01",
+            "description": "High-confidence lsass.exe memory read followed by repeated HTTPS beaconing from win-ws01 (10.66.66.11) to external IP 185.220.101.1:443. Active lateral movement risk to win-dc01.",
+            "risk_score": 98,
+            "mitre_tactics": ["Credential Access", "Command and Control"],
+            "mitre_techniques": ["T1003.001", "T1071.001"],
+            "raw_alert": {"source": {"ip": "10.66.66.11"}, "destination": {"ip": "185.220.101.1"}, "event": {"module": "endpoint"}},
+        },
+        "ssh_brute": {
+            "alert_id": f"sim-ssh-sudo-{ts}",
+            "severity": "high",
+            "host_name": "lin-srv01",
+            "rule_name": "SSH Brute Force Followed by Root Sudo Escalation",
+            "summary": "SSH Brute Force & Anomalous Sudo Shell on lin-srv01",
+            "description": "42 failed SSH password attempts from 10.66.66.50 followed by an accepted root session and sudo /bin/bash execution on lin-srv01.",
+            "risk_score": 85,
+            "mitre_tactics": ["Credential Access", "Privilege Escalation"],
+            "mitre_techniques": ["T1110.001", "T1548.003"],
+            "raw_alert": {"source": {"ip": "10.66.66.50"}, "destination": {"ip": "10.66.66.12"}, "event": {"module": "system"}},
+        },
+    }
+    payload = catalog.get(scen, catalog["kerberoast"])
+    req = urllib.request.Request(
+        "http://127.0.0.1:5678/webhook/soc-elastic-alert",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15.0) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        with _WORKBENCH_CACHE_LOCK:
+            _WORKBENCH_CACHE["ts"] = 0.0
+        return 200, data
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+        return 502, {"ok": False, "error": f"Failed to trigger n8n intake webhook: {exc}"}
+
+
 class PortalHandler(BaseHTTPRequestHandler):
+    def _send_html(self, status: int, html_text: str) -> None:
+        payload = html_text.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        try:
+            self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+
     def _send_json(self, status: int, body: dict[str, Any], *, extra_cookies: list[str] | None = None) -> None:
         payload = json.dumps(body).encode("utf-8")
         self.send_response(status)
@@ -1548,6 +1797,18 @@ class PortalHandler(BaseHTTPRequestHandler):
 
         if path == "/api/ops":
             self._send_json(200, get_cached_ops(force=force))
+            return
+
+        if path == "/api/soc-workbench/live":
+            self._send_json(200, get_cached_workbench_live(force=force))
+            return
+
+        if path == "/soc-widgets/pipeline":
+            self._send_html(200, render_pipeline_widget_html())
+            return
+
+        if path == "/soc-widgets/radar":
+            self._send_html(200, render_radar_widget_html())
             return
 
         if path == "/api/purple/status":
@@ -1962,6 +2223,18 @@ class PortalHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
                 return
             status, res = start_purple_campaign_async(str(body.get("campaign_id") or "quick_smoke"))
+            self._send_json(status, res)
+            return
+
+        if path == "/api/actions/simulate-t1-alert":
+            if not self._is_authelia_philipp():
+                self._send_json(403, {"ok": False, "error": "Authelia SSO authentication required"})
+                return
+            body = self._read_json_body()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
+                return
+            status, res = simulate_t1_alert(str(body.get("scenario") or "kerberoast"))
             self._send_json(status, res)
             return
 

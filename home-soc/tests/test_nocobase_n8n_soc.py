@@ -69,3 +69,18 @@ def test_nocobase_bootstrap_defaults_to_deepseek_v4_1_flash() -> None:
     inner = next(iter(banner["properties"].values()))
     assert inner["x-component"] == "Markdown.Void"
     assert inner["x-read-pretty"] is True
+    iframe = mod._make_iframe_block("/soc-widgets/pipeline", height="590px")
+    assert iframe["x-component"] == "Iframe"
+    assert iframe["x-component-props"]["url"] == "/soc-widgets/pipeline"
+
+
+def test_soc_widgets_render_live_pipeline_and_radar_html() -> None:
+    widgets = _load_module("soc_widgets", ROOT / "portal" / "soc_widgets.py")
+    pipe_html = widgets.render_pipeline_widget_html()
+    radar_html = widgets.render_radar_widget_html()
+    assert "/soc-portal-api/soc-workbench/live" in pipe_html
+    assert "/soc-portal-api/actions/simulate-t1-alert" in pipe_html
+    assert "deepseek/deepseek-v4.1-flash" in pipe_html
+    assert "/soc-portal-api/actions/grr-triage" in radar_html
+    assert "MITRE ATT&amp;CK" in radar_html
+
