@@ -1755,9 +1755,11 @@ async function refreshInspector(metaOnly = false) {
     logsEl.scrollTop = logsEl.scrollHeight;
   }
 
-  // Hydrate persisted chat history when not mid-stream
+  // Hydrate persisted chat history when not mid-stream (preserve trailing client-side error notice)
   if (Array.isArray(d.chat) && !S.chatBusyByJob[jobId]) {
-    S.chats[jobId] = d.chat;
+    const prev = S.chats[jobId] || [];
+    const lastErr = prev.length && prev[prev.length - 1].role === 'error' ? prev[prev.length - 1] : null;
+    S.chats[jobId] = lastErr ? [...d.chat, lastErr] : d.chat;
   }
 
   const metrics = d.metrics || [];
@@ -1980,7 +1982,7 @@ async function sendChatMessage() {
   const text = inp.value.trim();
   if (!text) return;
 
-  const history = (S.chats[jobId] = S.chats[jobId] || []);
+  const history = (S.chats[jobId] = (S.chats[jobId] || []).filter(m => m.role !== 'error'));
   const apiMsgs = history
     .filter(m => m.role === 'user' || m.role === 'assistant')
     .map(m => ({ role: m.role, content: m.content }));
@@ -2061,8 +2063,10 @@ async function sendChatMessage() {
   } catch (err) {
     // Remove dangling optimistic user turn so future turns never violate user/assistant alternation
     if (history.length && history[history.length - 1]._optimistic) history.pop();
-    history.push({ role: 'error', content: err.message || String(err) });
+    const msg = err.message || String(err);
+    history.push({ role: 'error', content: msg });
     S.chatMetaByJob[jobId] = 'Error';
+    toast(msg);
   } finally {
     clearInterval(elapsedTimer);
     S.chatBusyByJob[jobId] = false;

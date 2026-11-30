@@ -194,6 +194,33 @@ def _sync_artifacts_to_drive(artifacts_dir: Path, job_id: str, gdrive_root: Path
     return str(dest)
 
 
+def _detect_model_runtime_packages(model_name: str, local_models_root: Path = Path("/srv/ai-models")) -> list[str]:
+    """Inspect a local model's config.json (if present) and return extra runtime kernel packages needed."""
+    safe = sanitize_model_name(model_name) if model_name else ""
+    if not safe:
+        return []
+    cfg_file = local_models_root / safe / "config.json"
+    if not cfg_file.is_file():
+        return []
+    try:
+        cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(cfg, dict):
+        return []
+    extra: list[str] = []
+    qcfg = cfg.get("quantization_config") or {}
+    qmethod = str(qcfg.get("quant_method") or "").lower() if isinstance(qcfg, dict) else ""
+    if "fp8" in qmethod:
+        extra.append("kernels>=0.17.2,<0.18.0")
+    model_type = str(cfg.get("model_type") or "").lower()
+    layer_types = cfg.get("layer_types") or []
+    has_lin_attn = isinstance(layer_types, list) and any("linear_attention" in str(t).lower() for t in layer_types)
+    if has_lin_attn or model_type in ("qwen3_next", "qwen3_5"):
+        extra.append("flash-linear-attention")
+    return extra
+
+
 def _is_gpu_hardware(hw: str) -> bool:
     up = (hw or "").strip().upper()
     if up in _NON_GPU_HW or up.startswith("TPU") or up.startswith("CPU"):
@@ -690,8 +717,12 @@ class JobManager:
     ) -> str:
         msgs_json = json.dumps(messages, ensure_ascii=False)
         return f"""\
-import json, os, sys, threading, time
+import importlib, json, os, subprocess, sys, threading, time
 from pathlib import Path
+
+if not os.environ.get('HF_TOKEN'):
+    os.environ.setdefault('HF_HUB_DISABLE_IMPLICIT_TOKEN', '1')
+
 import torch, transformers
 from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer, TextIteratorStreamer
 
@@ -709,9 +740,49 @@ _streaming = {bool(streaming)!r}
 def _emit(obj):
     print('\\n__CTRAIN_EVT__' + json.dumps(obj, ensure_ascii=False), flush=True)
 
+def _ensure_model_kernels(_mdir):
+    _cf = Path(_mdir) / 'config.json'
+    if not _cf.is_file():
+        return
+    try:
+        _c = json.loads(_cf.read_text(encoding='utf-8'))
+    except Exception:
+        return
+    _need = []
+    _qc = _c.get('quantization_config') or {{}}
+    _qm = str(_qc.get('quant_method') or '').lower() if isinstance(_qc, dict) else ''
+    _need_kernels = 'fp8' in _qm
+    if _need_kernels:
+        import transformers.utils.import_utils as _iu
+        if not _iu.is_kernels_available():
+            _need.append('kernels>=0.17.2,<0.18.0')
+    _mtype = str(_c.get('model_type') or '').lower()
+    _ltypes = _c.get('layer_types') or []
+    _need_fla = (isinstance(_ltypes, list) and any('linear_attention' in str(t).lower() for t in _ltypes)) or _mtype in ('qwen3_next', 'qwen3_5')
+    if _need_fla and importlib.util.find_spec('fla') is None:
+        _need.append('flash-linear-attention')
+    if _need:
+        if _streaming:
+            _emit({{'type': 'status', 'text': f"Installing runtime kernels ({{', '.join(_need)}})…"}})
+        subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', *_need], check=True)
+        importlib.invalidate_caches()
+        if _need_kernels:
+            import transformers.utils.import_utils as _iu
+            if hasattr(_iu.is_kernels_available, 'cache_clear'):
+                _iu.is_kernels_available.cache_clear()
+            import transformers.integrations.hub_kernels as _hk
+            importlib.reload(_hk)
+            try:
+                import transformers.integrations.finegrained_fp8 as _ffp8
+                _ffp8.lazy_load_kernel = _hk.lazy_load_kernel
+                _ffp8._FINEGRAINED_FP8 = None
+            except Exception:
+                pass
+
 _cache = globals().setdefault('_CTRAIN_CHAT_CACHE', {{}})
 _load_sec = 0.0
 if _cache.get('model_dir') != _req_dir:
+    _ensure_model_kernels(_req_dir)
     if _streaming:
         _emit({{'type': 'status', 'text': f'Loading {{Path(_req_dir).name}} into GPU VRAM…'}})
     _t0 = time.monotonic()
@@ -779,6 +850,11 @@ if _streaming:
                 _model.generate(**_inputs, **_gen_kwargs)
         except Exception as _e:
             _gen_err.append(_e)
+        finally:
+            try:
+                _streamer.end()
+            except Exception:
+                pass
     _gt = threading.Thread(target=_run_gen, daemon=True)
     _gt.start()
     for _piece in _streamer:
@@ -860,7 +936,7 @@ print('\\nCHAT_JSON=' + json.dumps({{
 
         if self.bridge is not None:
             rt = self.bridge.get(job_id, job["session_name"], cfg_path)
-            res = rt.execute(chat_code, idle_timeout=180.0, total_timeout=360.0, lock_timeout=5.0)
+            res = rt.execute(chat_code, idle_timeout=300.0, total_timeout=600.0, lock_timeout=5.0)
             stdout, stderr, rc = res.stdout, res.stderr, res.exit_code
         else:
             klock = self._kernel_lock(job_id)
@@ -971,8 +1047,8 @@ print('\\nCHAT_JSON=' + json.dumps({{
                 rt = self.bridge.get(job_id, job["session_name"], cfg_path)
                 res = rt.execute(
                     chat_code,
-                    idle_timeout=180.0,
-                    total_timeout=360.0,
+                    idle_timeout=300.0,
+                    total_timeout=600.0,
                     lock_timeout=5.0,
                     on_output=_on_output,
                 )
@@ -1364,6 +1440,10 @@ print(tok.decode(out[0][inputs.input_ids.shape[1]:], skip_special_tokens=True))
             # 3. Install dependencies
             packages: list[str] = [str(p).strip() for p in (cfg.get("packages") or []) if str(p).strip()]
             req_path_raw = str(cfg.get("requirements_path") or "").strip()
+            if drive_model_raw:
+                for p in _detect_model_runtime_packages(drive_model_raw):
+                    if p not in packages:
+                        packages.append(p)
             if mode == "llm_preset":
                 preset_meta = PRESET_BY_ID.get(job["preset"], {})
                 for p in preset_meta.get("default_packages") or []:
@@ -1729,6 +1809,9 @@ print(tok.decode(out[0][inputs.input_ids.shape[1]:], skip_special_tokens=True))
         job, cfg_path = self._ensure_ready_for_action(job_id)
         safe_model = sanitize_model_name(drive_model)
         pkgs = [str(p).strip() for p in (packages if packages is not None else ["transformers", "accelerate"]) if str(p).strip()]
+        for extra_pkg in _detect_model_runtime_packages(safe_model):
+            if extra_pkg not in pkgs:
+                pkgs.append(extra_pkg)
         session = job["session_name"]
 
         new_cfg = dict(job.get("config") or {})

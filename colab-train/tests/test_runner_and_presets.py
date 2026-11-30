@@ -236,3 +236,48 @@ def test_classify_exec_input_and_preflight_validation(tmp_path: Path) -> None:
         mgr.submit_job({"mode": "script_repo", "hardware": "A100", "script_path": "/nonexistent/train.py"})
     assert store.list_jobs() == []
     assert fake.calls == []
+
+
+def test_detect_model_runtime_packages(tmp_path: Path) -> None:
+    from colab_train.runtime.runner import _detect_model_runtime_packages
+
+    # FP8 + hybrid linear attention (Qwen3-Coder-Next-FP8 style)
+    m_fp8 = tmp_path / "Qwen3-Coder-Next-FP8"
+    m_fp8.mkdir()
+    (m_fp8 / "config.json").write_text(
+        json.dumps({
+            "model_type": "qwen3_next",
+            "quantization_config": {"quant_method": "fp8", "weight_block_size": [128, 128]},
+            "layer_types": ["linear_attention", "full_attention"],
+        }),
+        encoding="utf-8",
+    )
+    pkgs = _detect_model_runtime_packages("Qwen3-Coder-Next-FP8", local_models_root=tmp_path)
+    assert "kernels>=0.17.2,<0.18.0" in pkgs
+    assert "flash-linear-attention" in pkgs
+
+    # Plain bf16 model needs no extra kernels
+    m_plain = tmp_path / "Qwen2.5-7B"
+    m_plain.mkdir()
+    (m_plain / "config.json").write_text(json.dumps({"model_type": "qwen2"}), encoding="utf-8")
+    assert _detect_model_runtime_packages("Qwen2.5-7B", local_models_root=tmp_path) == []
+    assert _detect_model_runtime_packages("Missing-Model", local_models_root=tmp_path) == []
+
+
+def test_chat_script_syntax_and_streamer_finally(tmp_path: Path) -> None:
+    store = JobStore(state_dir=tmp_path / "state")
+    fake = _FakeColabClient()
+    mgr = JobManager(store=store, client=fake, gdrive_models_dir=tmp_path / "gd")  # type: ignore[arg-type]
+    script = mgr._build_chat_script(
+        "/content/models/Qwen3-Coder-Next-FP8",
+        [{"role": "user", "content": "hi"}],
+        max_new_tokens=64,
+        temperature=0.7,
+        enable_thinking=False,
+        streaming=True,
+    )
+    compile(script, "<chat_script>", "exec")
+    assert "finally:" in script
+    assert "_streamer.end()" in script
+    assert "_ensure_model_kernels(_req_dir)" in script
+
