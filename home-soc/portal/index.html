@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HomeLab — frenzel.lol</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23ffffff%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Crect width=%2724%27 height=%2724%27 rx=%276%27 fill=%27%2309090d%27 stroke=%27none%27/%3E%3Cpath d=%27M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5z%27/%3E%3C/svg%3E">
+<title>soc.frenzel.lol</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23ffffff%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Crect width=%2724%27 height=%2724%27 rx=%276%27 fill=%27%2309090d%27 stroke=%27none%27/%3E%3Cpath d=%27M12 20s7-3.5 7-8.8V5.5L12 3 5 5.5v5.7C5 16.5 12 20 12 20z%27/%3E%3C/svg%3E">
 <style>
   :root {
     --bg: #050507;
@@ -36,11 +36,8 @@
     padding: 18px 14px 20px; display: flex; flex-direction: column; gap: 16px;
     position: sticky; top: 0; height: 100vh; overflow-y: auto;
   }
-  .brand {
-    display: flex; align-items: center; gap: 10px; padding: 6px 8px;
-    background: transparent; border: none; color: inherit; cursor: pointer; text-align: left; border-radius: 8px;
-  }
-  .brand:hover { background: rgba(255,255,255,0.04); }
+  .brand { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; }
+  .brand-l { display: flex; align-items: center; gap: 10px; }
   .mark {
     width: 28px; height: 28px; border-radius: 8px;
     background: linear-gradient(180deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.04) 100%);
@@ -48,8 +45,13 @@
     display: grid; place-items: center; flex-shrink: 0;
     box-shadow: inset 0 1px 0 rgba(255,255,255,0.15);
   }
-  .brand-name { font-family: var(--mono); font-weight: 650; font-size: 0.92rem; letter-spacing: -0.02em; color: #fff; }
-  .brand-sub { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .brand-name { font-family: var(--mono); font-weight: 650; font-size: 0.9rem; letter-spacing: -0.02em; color: #fff; }
+  .back-lab {
+    font-family: var(--mono); font-size: 11px; color: var(--muted); text-decoration: none;
+    padding: 5px 10px; border-radius: 7px; border: 1px solid var(--border); background: rgba(255,255,255,0.02);
+    display: flex; align-items: center; justify-content: space-between; transition: all 0.14s;
+  }
+  .back-lab:hover { color: #fff; border-color: var(--border-hi); background: rgba(255,255,255,0.05); }
 
   .cmd-trigger {
     width: 100%;
@@ -131,35 +133,6 @@
 
   .content { padding: 26px 28px 48px; max-width: 1380px; width: 100%; }
 
-  /* HomeLab Main Hub */
-  .hub-hero {
-    display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap;
-    margin-bottom: 20px;
-  }
-  .hub-hero h1 { margin: 0; font-size: 1.55rem; font-weight: 700; letter-spacing: -0.03em; }
-  .hub-hero p { margin: 5px 0 0; font-size: 13px; color: var(--muted); }
-  .hub-grid {
-    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 22px;
-  }
-  @media (max-width: 820px) { .hub-grid { grid-template-columns: 1fr; } }
-  .hub-card {
-    background: linear-gradient(180deg, rgba(255,255,255,0.035) 0%, rgba(255,255,255,0.01) 100%), var(--surface);
-    border: 1px solid var(--border); border-radius: 13px; padding: 20px 22px;
-    display: flex; flex-direction: column; gap: 12px; transition: border-color 0.16s, transform 0.16s, background 0.16s;
-  }
-  .hub-card:hover { border-color: var(--border-hi); background: var(--surface-2); transform: translateY(-1px); }
-  .hub-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
-  .hub-title-row { display: flex; align-items: center; gap: 11px; }
-  .hub-icon {
-    width: 34px; height: 34px; border-radius: 9px;
-    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.11);
-    display: grid; place-items: center; color: #fff; flex-shrink: 0;
-  }
-  .hub-title { font-size: 1.06rem; font-weight: 650; letter-spacing: -0.02em; color: #fff; }
-  .hub-domain { font-family: var(--mono); font-size: 11px; color: var(--dim); margin-top: 2px; }
-  .hub-desc { margin: 0; font-size: 12.8px; color: var(--muted); line-height: 1.5; flex: 1; }
-  .hub-actions { display: flex; flex-wrap: wrap; gap: 7px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.06); }
-
   /* KPI Strip */
   .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 24px; }
   .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; }
@@ -170,8 +143,6 @@
   /* Section */
   .view-sec { display: none; }
   .view-sec.active { display: block; }
-  .sec-head { display: flex; justify-content: space-between; align-items: center; margin: 22px 0 12px; gap: 10px; flex-wrap: wrap; }
-  .sec-head:first-child { margin-top: 0; }
   .sec-title { font-size: 12.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; margin: 0; }
 
   /* Surfaces & Tables */
@@ -232,7 +203,6 @@
   .grr-flow-row:hover { background: rgba(255,255,255,0.055); }
   .pill { font-family: var(--mono); font-size: 11px; padding: 2px 7px; border-radius: 5px; background: rgba(255,255,255,0.05); color: var(--muted); display: inline-flex; align-items: center; gap: 5px; }
   .pill.ok { color: #86efac; background: rgba(74,222,128,0.1); }
-  .pill.warn { color: #fde68a; background: rgba(251,191,36,0.12); }
 
   /* Sparkline */
   .spark { display: flex; align-items: flex-end; gap: 3px; height: 48px; padding-top: 6px; }
@@ -314,17 +284,21 @@
 <body>
 <div class="shell">
   <aside class="sidebar">
-    <button class="brand" type="button" onclick="switchView('home')" title="HomeLab Main Page">
-      <div class="mark" aria-hidden="true">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5z"/>
-        </svg>
+    <div class="brand">
+      <div class="brand-l">
+        <div class="mark" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          </svg>
+        </div>
+        <div class="brand-name">soc.frenzel.lol</div>
       </div>
-      <div>
-        <div class="brand-name">HomeLab</div>
-        <div class="brand-sub">frenzel.lol</div>
-      </div>
-    </button>
+    </div>
+
+    <a class="back-lab" href="https://lab.frenzel.lol/">
+      <span>← HomeLab</span>
+      <span style="color:var(--dim)">lab.frenzel.lol</span>
+    </a>
 
     <button class="cmd-trigger" id="open-cmd" type="button" title="Open Command Bar (Ctrl+K)">
       <span class="cmd-left">
@@ -335,19 +309,9 @@
     </button>
 
     <div>
-      <div class="nav-group-lbl">HomeLab</div>
-      <div class="nav-list">
-        <button class="nav-btn active" data-view="home"><span>Main Page</span><span class="nav-count" id="nv-online">—</span></button>
-        <a class="nav-btn" href="https://train.frenzel.lol/" target="_blank" rel="noopener"><span>Colab Train</span><span class="nav-count">↗</span></a>
-        <a class="nav-btn" href="https://chat.frenzel.lol/" target="_blank" rel="noopener"><span>Nocturne Chat</span><span class="nav-count">↗</span></a>
-        <button class="nav-btn" data-view="misc"><span>Misc</span><span class="nav-count" id="nv-misc">3</span></button>
-      </div>
-    </div>
-
-    <div>
       <div class="nav-group-lbl">Home SOC</div>
       <div class="nav-list">
-        <button class="nav-btn" data-view="overview"><span>SOC Overview</span><span class="nav-count" id="nv-alerts">—</span></button>
+        <button class="nav-btn active" data-view="overview"><span>Overview</span><span class="nav-count" id="nv-alerts">—</span></button>
         <button class="nav-btn" data-view="endpoints"><span>GRR DFIR &amp; Endpoints</span><span class="nav-count" id="nv-grr">—</span></button>
         <button class="nav-btn" data-view="consoles"><span>SOC Consoles</span><span class="nav-count" id="nv-apps">12</span></button>
         <button class="nav-btn" data-view="alerts"><span>Alert Triage</span><span class="nav-count" id="nv-crit">—</span></button>
@@ -383,147 +347,19 @@
   <div class="main">
     <header class="topbar">
       <div class="page-title">
-        <span id="view-heading">HomeLab</span>
+        <span id="view-heading">Overview</span>
         <span class="sync-meta" id="sync-meta">Syncing telemetry…</span>
       </div>
       <div class="top-actions">
-        <button class="btn soc-only" id="btn-range" type="button" style="display:none"><span class="dot"></span> Range: —</button>
-        <button class="btn soc-only" id="btn-yara" type="button" style="display:none">Run YARA Hunt</button>
+        <button class="btn" id="btn-range" type="button"><span class="dot"></span> Range: —</button>
+        <button class="btn" id="btn-yara" type="button">Run YARA Hunt</button>
         <button class="btn primary" id="btn-refresh" type="button">Refresh</button>
       </div>
     </header>
 
     <div class="content">
-      <!-- HOMELAB MAIN PAGE -->
-      <section class="view-sec active" id="view-home">
-        <div class="hub-hero">
-          <div>
-            <h1>HomeLab</h1>
-            <p>Unified launcher for Home SOC (with GRR DFIR), Colab Train, Nocturne Chat, and infrastructure utilities.</p>
-          </div>
-          <div class="pipe-row">
-            <span class="pill ok" id="home-health-pill"><span class="dot ok"></span>Checking services…</span>
-            <span class="pill" id="home-grr-pill">GRR: —</span>
-          </div>
-        </div>
-
-        <div class="hub-grid">
-          <!-- 1. Home SOC -->
-          <div class="hub-card">
-            <div class="hub-top">
-              <div class="hub-title-row">
-                <div class="hub-icon" aria-hidden="true">
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                </div>
-                <div>
-                  <div class="hub-title">Home SOC</div>
-                  <div class="hub-domain">SIEM · GRR DFIR · Cyber Range · PurpleForge</div>
-                </div>
-              </div>
-              <span class="pill ok" id="card-soc-stat">—</span>
-            </div>
-            <p class="hub-desc">Security Operations Center with Elastic SIEM, <strong>GRR Rapid Response</strong> live forensics, NocoBase cases, n8n SOAR, Arkime PCAP, CAPEv2, BloodHound &amp; 4-VM cyber range.</p>
-            <div class="hub-actions">
-              <button class="btn primary" type="button" onclick="switchView('overview')">Open Home SOC →</button>
-              <button class="btn" type="button" onclick="switchView('endpoints')">GRR DFIR</button>
-              <a class="btn" href="https://grr.frenzel.lol/" target="_blank" rel="noopener">GRR UI ↗</a>
-              <a class="btn" href="https://elastic.frenzel.lol/app/security" target="_blank" rel="noopener">Elastic ↗</a>
-            </div>
-          </div>
-
-          <!-- 2. Colab Train -->
-          <div class="hub-card">
-            <div class="hub-top">
-              <div class="hub-title-row">
-                <div class="hub-icon" aria-hidden="true">
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>
-                </div>
-                <div>
-                  <div class="hub-title">Colab Train</div>
-                  <div class="hub-domain">train.frenzel.lol</div>
-                </div>
-              </div>
-              <span class="pill" id="card-train-stat">—</span>
-            </div>
-            <p class="hub-desc">GPU-first Colab studio: persistent G4/A100/H100 queue, HuggingFace model hosting, live streaming Chat, LoRA fine-tuning, interactive VMs &amp; OpenAI-compatible <code>/v1</code> API.</p>
-            <div class="hub-actions">
-              <a class="btn primary" href="https://train.frenzel.lol/" target="_blank" rel="noopener">Open Colab Train ↗</a>
-            </div>
-          </div>
-
-          <!-- 3. Nocturne Chat -->
-          <div class="hub-card">
-            <div class="hub-top">
-              <div class="hub-title-row">
-                <div class="hub-icon" aria-hidden="true">
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-                </div>
-                <div>
-                  <div class="hub-title">Nocturne Chat</div>
-                  <div class="hub-domain">chat.frenzel.lol</div>
-                </div>
-              </div>
-              <span class="pill" id="card-chat-stat">—</span>
-            </div>
-            <p class="hub-desc">Self-hosted Nocturne AI assistant chat interface running on daybreak behind 0-click Authelia SSO.</p>
-            <div class="hub-actions">
-              <a class="btn primary" href="https://chat.frenzel.lol/" target="_blank" rel="noopener">Open Nocturne Chat ↗</a>
-            </div>
-          </div>
-
-          <!-- 4. Misc -->
-          <div class="hub-card">
-            <div class="hub-top">
-              <div class="hub-title-row">
-                <div class="hub-icon" aria-hidden="true">
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-                </div>
-                <div>
-                  <div class="hub-title">Misc</div>
-                  <div class="hub-domain">Beszel · Code Server · Authelia · Hosts</div>
-                </div>
-              </div>
-              <span class="pill" id="card-misc-stat">—</span>
-            </div>
-            <p class="hub-desc">Host telemetry, browser VS Code IDE, Authelia SSO identity management, and live hardware status across daybreak &amp; eclipse.</p>
-            <div class="hub-actions">
-              <button class="btn primary" type="button" onclick="switchView('misc')">Open Misc →</button>
-              <a class="btn" href="https://beszel.frenzel.lol/" target="_blank" rel="noopener">Beszel ↗</a>
-              <a class="btn" href="https://code.frenzel.lol/" target="_blank" rel="noopener">VS Code ↗</a>
-              <a class="btn" href="https://auth.frenzel.lol/" target="_blank" rel="noopener">Authelia ↗</a>
-            </div>
-          </div>
-        </div>
-
-        <div class="sec-head">
-          <span class="sec-title">Quick Launch</span>
-          <button class="btn sm" type="button" onclick="switchView('consoles')">All SOC Consoles →</button>
-        </div>
-        <div class="card card-pad" style="margin-bottom:20px">
-          <div class="pipe-row" id="home-quick-apps"></div>
-        </div>
-
-        <div class="sec-head">
-          <span class="sec-title">Homelab Servers</span>
-          <a class="btn sm" href="https://beszel.frenzel.lol/" target="_blank" rel="noopener">Beszel Telemetry ↗</a>
-        </div>
-        <div class="host-grid" id="home-hosts-mount"></div>
-      </section>
-
-      <!-- MISC VIEW -->
-      <section class="view-sec" id="view-misc">
-        <div class="group-block">
-          <div class="group-lbl">Misc &amp; Infrastructure Apps</div>
-          <div class="app-grid" id="misc-apps-mount"></div>
-        </div>
-        <div class="sec-head">
-          <span class="sec-title">Server Telemetry</span>
-        </div>
-        <div class="host-grid" id="misc-hosts-mount"></div>
-      </section>
-
-      <!-- HOME SOC: OVERVIEW -->
-      <section class="view-sec" id="view-overview">
+      <!-- OVERVIEW -->
+      <section class="view-sec active" id="view-overview">
         <div class="kpis">
           <div class="kpi"><div class="kpi-lbl">Elastic SIEM Alerts</div><div class="kpi-val" id="k-alerts">—</div><div class="kpi-sub" id="k-alerts-sub">Loading…</div></div>
           <div class="kpi"><div class="kpi-lbl">GRR Rapid Response</div><div class="kpi-val" id="k-grr">—</div><div class="kpi-sub" id="k-grr-sub">Loading…</div></div>
@@ -570,12 +406,12 @@
         </div>
       </section>
 
-      <!-- HOME SOC: CONSOLES -->
+      <!-- CONSOLES -->
       <section class="view-sec" id="view-consoles">
         <div id="consoles-mount"></div>
       </section>
 
-      <!-- HOME SOC: ALERTS -->
+      <!-- ALERTS -->
       <section class="view-sec" id="view-alerts">
         <div class="card">
           <div class="card-pad" style="border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
@@ -591,7 +427,7 @@
         </div>
       </section>
 
-      <!-- HOME SOC: GRR DFIR & ENDPOINTS -->
+      <!-- GRR DFIR & ENDPOINTS -->
       <section class="view-sec" id="view-endpoints">
         <div class="card card-pad" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
           <div>
@@ -611,7 +447,7 @@
         <div class="ep-grid" id="ep-mount"></div>
       </section>
 
-      <!-- HOME SOC: PURPLE & MITRE -->
+      <!-- PURPLE & MITRE -->
       <section class="view-sec" id="view-purple">
         <div class="card card-pad" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
           <div>
@@ -634,7 +470,7 @@
         </div>
       </section>
 
-      <!-- HOME SOC: INFRA -->
+      <!-- INFRA -->
       <section class="view-sec" id="view-infra">
         <div class="host-grid" id="hosts-mount" style="margin-bottom:14px"></div>
         <div class="card">
@@ -654,7 +490,7 @@
   <div class="palette" role="dialog" aria-modal="true" aria-label="Command Bar">
     <div class="pal-head">
       <span class="pal-prompt">&gt;_</span>
-      <input class="pal-in" id="pal-in" placeholder="Jump to HomeLab, Train, Nocturne Chat, GRR, SOC consoles or actions…" autocomplete="off" spellcheck="false">
+      <input class="pal-in" id="pal-in" placeholder="Search SOC consoles, GRR DFIR, YARA/BAS actions, or jump to views…" autocomplete="off" spellcheck="false">
       <span class="pal-count" id="pal-count">0</span>
       <span class="kbd">ESC</span>
     </div>
@@ -699,47 +535,32 @@ function toast(msg) {
 }
 
 const VIEW_TITLES = {
-  home: 'HomeLab',
-  misc: 'Misc & Infrastructure',
-  overview: 'Home SOC — Overview',
-  consoles: 'Home SOC — Consoles',
-  alerts: 'Home SOC — Alert Triage',
-  endpoints: 'Home SOC — GRR DFIR & Endpoints',
-  purple: 'Home SOC — PurpleForge & MITRE ATT&CK',
-  infra: 'Home SOC — Pipelines & Hosts',
+  overview: 'Overview',
+  consoles: 'SOC Consoles',
+  alerts: 'Elastic Security Alerts',
+  endpoints: 'GRR DFIR & Endpoints',
+  purple: 'PurpleForge BAS & MITRE ATT&CK',
+  infra: 'Pipelines & Server Telemetry',
 };
-const SOC_VIEWS = new Set(['overview', 'consoles', 'alerts', 'endpoints', 'purple', 'infra']);
-const HASH_ALIASES = { soc: 'overview', grr: 'endpoints', dfir: 'endpoints' };
+const HASH_ALIASES = { grr: 'endpoints', dfir: 'endpoints', soc: 'overview' };
 
 function resolveHashView() {
   const raw = (location.hash || '').replace(/^#/, '').trim().toLowerCase();
   const mapped = HASH_ALIASES[raw] || raw;
-  return VIEW_TITLES[mapped] ? mapped : 'home';
+  return VIEW_TITLES[mapped] ? mapped : 'overview';
 }
 
 function switchView(v, updateHash = true) {
-  const target = VIEW_TITLES[v] ? v : 'home';
+  const target = VIEW_TITLES[v] ? v : 'overview';
   document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === target));
   document.querySelectorAll('.view-sec').forEach(s => s.classList.toggle('active', s.id === 'view-' + target));
   document.getElementById('view-heading').textContent = VIEW_TITLES[target];
-  const isSoc = SOC_VIEWS.has(target);
-  document.querySelectorAll('.soc-only').forEach(el => { el.style.display = isSoc ? 'inline-flex' : 'none'; });
   if (updateHash && location.hash !== '#' + target) {
     history.replaceState(null, '', '#' + target);
   }
 }
 document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.addEventListener('click', () => switchView(b.dataset.view)));
 window.addEventListener('hashchange', () => switchView(resolveHashView(), false));
-
-function renderHostCards(hosts) {
-  return (hosts || []).map(h => `
-    <div class="card card-pad">
-      <div class="app-top" style="margin-bottom:10px"><strong>${C.esc(h.name)}</strong><span class="mono" style="font-size:11px;color:var(--dim)">${C.esc(h.ip)}</span></div>
-      <div style="font-size:12px;color:var(--muted);margin-bottom:8px">RAM ${h.mem_used_gb}/${h.mem_total_gb} GB (${h.mem_pct}%)<div class="bar-t"><div class="bar-f" style="width:${h.mem_pct}%"></div></div></div>
-      <div style="font-size:12px;color:var(--muted);margin-bottom:8px">Disk ${h.disk_used_gb}/${h.disk_total_gb} GB (${h.disk_pct}%)<div class="bar-t"><div class="bar-f" style="width:${h.disk_pct}%"></div></div></div>
-      <div class="pal-sub">Load ${h.load_1m} · Docker ${h.containers_running}/${h.containers_total} · Up ${C.esc(h.uptime)}</div>
-    </div>`).join('') || '<div class="card card-pad" style="color:var(--dim);font-size:12.5px">Loading host telemetry…</div>';
-}
 
 function renderAppCards(apps, s, r) {
   return apps.map(a => {
@@ -761,15 +582,10 @@ function renderAll() {
   const ops = state.ops || {};
   state.rangeMode = r.mode || 'unknown';
 
-  const onlineAll = C.APPS.filter(a => C.appOnline(a, s)).length;
   const onlineSoc = C.SOC_APPS.filter(a => C.appOnline(a, s)).length;
-  const onlineMisc = C.MISC_APPS.filter(a => C.appOnline(a, s)).length;
   const grrOnline = s.grr?.online_count ?? s.grr?.clients_count ?? 0;
   const grrTotal = s.grr?.clients_count ?? 0;
 
-  // Sidebar counters
-  document.getElementById('nv-online').textContent = `${onlineAll}/${C.APPS.length}`;
-  document.getElementById('nv-misc').textContent = `${onlineMisc}/${C.MISC_APPS.length}`;
   document.getElementById('nv-alerts').textContent = C.fmt(s.elastic?.alerts_count ?? 0);
   document.getElementById('nv-apps').textContent = `${onlineSoc}/${C.SOC_APPS.length}`;
   document.getElementById('nv-grr').textContent = s.grr?.ok ? `${grrOnline}/${grrTotal}` : 'off';
@@ -778,42 +594,7 @@ function renderAll() {
   const pipes = ops.ingestion?.pipelines || [];
   document.getElementById('nv-pipes').textContent = `${pipes.filter(p => p.ok).length}/${pipes.length}`;
 
-  // HomeLab Main Page badges
-  document.getElementById('home-health-pill').innerHTML = `<span class="dot ${onlineAll === C.APPS.length ? 'ok' : 'warn'}"></span>${onlineAll}/${C.APPS.length} services online`;
-  document.getElementById('home-grr-pill').innerHTML = `<span class="dot ${s.grr?.ok ? 'ok' : 'err'}"></span>GRR DFIR: ${s.grr?.ok ? `${grrOnline}/${grrTotal} clients` : 'offline'}`;
-  document.getElementById('home-grr-pill').className = 'pill ' + (s.grr?.ok ? 'ok' : '');
-
-  document.getElementById('card-soc-stat').innerHTML = `<span class="dot ${onlineSoc > 0 ? 'ok' : 'err'}"></span>${onlineSoc}/${C.SOC_APPS.length} · ${r.running ?? 0}/${r.total ?? 4} VMs`;
-  const trainApp = C.APPS.find(a => a.id === 'colab_train');
-  const trainOk = !!s.colab_train?.ok;
-  document.getElementById('card-train-stat').className = 'pill ' + (trainOk ? 'ok' : '');
-  document.getElementById('card-train-stat').innerHTML = `<span class="dot ${trainOk ? 'ok' : 'err'}"></span>${C.esc(trainApp ? trainApp.metric(s, r) : '—')}`;
-
-  const chatOk = !!s.chat?.ok;
-  document.getElementById('card-chat-stat').className = 'pill ' + (chatOk ? 'ok' : '');
-  document.getElementById('card-chat-stat').innerHTML = `<span class="dot ${chatOk ? 'ok' : 'err'}"></span>${chatOk ? 'online' : 'offline'}`;
-
-  document.getElementById('card-misc-stat').className = 'pill ' + (onlineMisc === C.MISC_APPS.length ? 'ok' : '');
-  document.getElementById('card-misc-stat').innerHTML = `<span class="dot ${onlineMisc === C.MISC_APPS.length ? 'ok' : 'warn'}"></span>${onlineMisc}/${C.MISC_APPS.length} online`;
-
-  // HomeLab Quick Launch strip
-  const quickIds = ['grr', 'elastic', 'colab_train', 'chat', 'nocobase', 'n8n', 'guacamole', 'beszel', 'code'];
-  document.getElementById('home-quick-apps').innerHTML = quickIds
-    .map(id => C.APPS.find(a => a.id === id))
-    .filter(Boolean)
-    .map(a => {
-      const ok = C.appOnline(a, s);
-      return `<a href="${a.url}" target="_blank" rel="noopener" class="btn" style="font-size:12px"><span class="dot ${ok ? 'ok' : 'err'}"></span>${C.esc(a.short)} ↗</a>`;
-    }).join('');
-
-  // Misc view
-  document.getElementById('misc-apps-mount').innerHTML = renderAppCards(C.MISC_APPS, s, r);
-  const hostHtml = renderHostCards(ops.hosts);
-  document.getElementById('home-hosts-mount').innerHTML = hostHtml;
-  document.getElementById('misc-hosts-mount').innerHTML = hostHtml;
-  document.getElementById('hosts-mount').innerHTML = hostHtml;
-
-  // SOC Overview KPIs
+  // KPIs
   document.getElementById('k-alerts').textContent = C.fmt(s.elastic?.alerts_count ?? 0);
   document.getElementById('k-alerts-sub').textContent = `${s.elastic?.rules_count ?? 0} rules · ${C.fmt(s.elastic?.ecs_docs ?? 0)} ECS docs`;
   document.getElementById('k-grr').textContent = s.grr?.ok ? `${grrOnline} / ${grrTotal}` : 'Offline';
@@ -825,12 +606,11 @@ function renderAll() {
   document.getElementById('k-bas').textContent = `${m.verified_techniques_count ?? 0}/${m.covered_techniques_count ?? 0} ATT&CK`;
   document.getElementById('k-gd-sub').textContent = `${basPct} · ${s.gdrive?.ok ? s.gdrive.free_tb + ' TiB free' : 'Drive unmounted'}`;
 
-  // Range button
   const rb = document.getElementById('btn-range');
   const isAir = state.rangeMode === 'airgap';
   rb.innerHTML = `<span class="dot ${isAir ? 'ok' : 'warn'}"></span> Range: ${C.esc(state.rangeMode.toUpperCase())}`;
 
-  // Alerts tables
+  // Alerts
   const recent = ops.alerts?.recent || [];
   const renderRows = (rows, withMitre) => rows.map(a => `<tr>
     <td class="mono" style="color:var(--dim);white-space:nowrap">${C.relTime(a.timestamp)}</td>
@@ -859,14 +639,14 @@ function renderAll() {
     `<span class="pill ${p.ok ? 'ok' : ''}"><span class="dot ${p.ok ? 'ok' : 'err'}"></span>${C.esc(p.name)}</span>`
   ).join('');
 
-  // SOC Quick Consoles (put GRR right at the front with Elastic!)
+  // Quick SOC consoles (GRR + Elastic first)
   const socQuick = [...C.SOC_APPS].sort((a, b) => (a.id === 'grr' ? -1 : b.id === 'grr' ? 1 : 0));
   document.getElementById('ov-quick-apps').innerHTML = socQuick.slice(0, 10).map(a => {
     const ok = C.appOnline(a, s);
     return `<a href="${a.url}" target="_blank" rel="noopener" class="btn" style="font-size:12px"><span class="dot ${ok ? 'ok' : 'err'}"></span>${C.esc(a.short)}</a>`;
   }).join('');
 
-  // SOC Consoles grouped (strictly SOC apps)
+  // SOC Consoles grouped
   const socGroups = [...new Set(C.SOC_APPS.map(a => a.group))];
   document.getElementById('consoles-mount').innerHTML = socGroups.map(g => `
     <div class="group-block">
@@ -934,7 +714,15 @@ function renderAll() {
       </div>`).join('')}
     </div>`).join('');
 
-  // Ingestion parity
+  // Hosts & Ingestion
+  document.getElementById('hosts-mount').innerHTML = (ops.hosts || []).map(h => `
+    <div class="card card-pad">
+      <div class="app-top" style="margin-bottom:10px"><strong>${C.esc(h.name)}</strong><span class="mono" style="font-size:11px;color:var(--dim)">${C.esc(h.ip)}</span></div>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:8px">RAM ${h.mem_used_gb}/${h.mem_total_gb} GB (${h.mem_pct}%)<div class="bar-t"><div class="bar-f" style="width:${h.mem_pct}%"></div></div></div>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:8px">Disk ${h.disk_used_gb}/${h.disk_total_gb} GB (${h.disk_pct}%)<div class="bar-t"><div class="bar-f" style="width:${h.disk_pct}%"></div></div></div>
+      <div class="pal-sub">Load ${h.load_1m} · Docker ${h.containers_running}/${h.containers_total} · Up ${C.esc(h.uptime)}</div>
+    </div>`).join('');
+
   document.getElementById('ingest-mount').innerHTML = (ops.ingestion?.hosts || []).map(row => `<tr>
     <td class="mono" style="font-weight:600">${C.esc(row.host)}</td>
     <td class="mono">${C.fmt(row.elastic_24h)}</td>
@@ -1003,27 +791,26 @@ function renderPalette() {
   const q = (palIn.value || '').trim().toLowerCase();
   const svcs = state.status?.services || {};
   const catalog = [
-    { group: 'HomeLab Navigation', kind: 'view', title: 'HomeLab Main Page', sub: '#home', search: 'homelab main page home launcher', run: () => switchView('home') },
-    { group: 'HomeLab Navigation', kind: 'view', title: 'Home SOC Overview', sub: '#overview', search: 'home soc overview dashboard siem', run: () => switchView('overview') },
-    { group: 'HomeLab Navigation', kind: 'view', title: 'GRR DFIR & Endpoints', sub: '#endpoints', search: 'grr rapid response dfir endpoints vms fleetspeak', run: () => switchView('endpoints') },
-    { group: 'HomeLab Navigation', kind: 'view', title: 'Misc & Infrastructure', sub: '#misc', search: 'misc beszel code server authelia hosts', run: () => switchView('misc') },
-    ...C.APPS.map(a => ({
-      group: a.section === 'soc' ? 'Home SOC Consoles' : 'HomeLab Apps',
+    ...C.SOC_APPS.map(a => ({
+      group: 'Home SOC Consoles',
       kind: 'app',
       ok: C.appOnline(a, svcs),
       title: a.name,
       sub: a.domain,
-      search: `${a.name} ${a.short} ${a.domain} ${a.tag} ${a.group} ${a.section} ${a.desc}`.toLowerCase(),
+      search: `${a.name} ${a.short} ${a.domain} ${a.tag} ${a.group} ${a.desc}`.toLowerCase(),
       run: () => window.open(a.url, '_blank', 'noopener'),
     })),
-    { group: 'SOC Views & Actions', kind: 'view', title: 'SOC Consoles Directory', sub: '#consoles', search: 'soc consoles apps directory sso', run: () => switchView('consoles') },
-    { group: 'SOC Views & Actions', kind: 'view', title: 'Alert Triage', sub: '#alerts', search: 'alerts elastic siem triage', run: () => switchView('alerts') },
-    { group: 'SOC Views & Actions', kind: 'view', title: 'PurpleForge & MITRE ATT&CK', sub: '#purple', search: 'purple mitre attack matrix coverage', run: () => switchView('purple') },
-    { group: 'SOC Views & Actions', kind: 'view', title: 'Pipelines & Hosts', sub: '#infra', search: 'pipelines tetragon ebpf clickhouse hosts', run: () => switchView('infra') },
-    { group: 'SOC Views & Actions', kind: 'action', title: 'Run On-Demand YARA & Threat-Intel Hunt', sub: 'yara-hunt', search: 'run yara ioc hunt scan malware', run: () => triggerYara() },
-    { group: 'SOC Views & Actions', kind: 'action', title: 'Run PurpleForge BAS Quick Smoke (4 Techniques)', sub: 'soc-purple', search: 'purpleforge bas attack validation smoke campaign', run: async () => { const r = await C.postAction('/api/actions/purple-run', { campaign_id: 'quick_smoke' }); toast(r.ok ? 'PurpleForge quick_smoke started' : (r.data.error || 'Failed')); } },
-    { group: 'SOC Views & Actions', kind: 'action', title: `Toggle Range Firewall (Current: ${state.rangeMode.toUpperCase()})`, sub: 'rangectl', search: 'toggle range firewall nat airgap isolation', run: () => toggleRange() },
-    { group: 'SOC Views & Actions', kind: 'action', title: 'Force Refresh All Live Telemetry', sub: 'sync', search: 'refresh sync reload status telemetry', run: () => refresh(true) },
+    { group: 'SOC Actions', kind: 'action', title: 'Run On-Demand YARA & Threat-Intel Hunt', sub: 'yara-hunt', search: 'run yara ioc hunt scan malware', run: () => triggerYara() },
+    { group: 'SOC Actions', kind: 'action', title: 'Run PurpleForge BAS Quick Smoke (4 Techniques)', sub: 'soc-purple', search: 'purpleforge bas attack validation smoke campaign', run: async () => { const r = await C.postAction('/api/actions/purple-run', { campaign_id: 'quick_smoke' }); toast(r.ok ? 'PurpleForge quick_smoke started' : (r.data.error || 'Failed')); } },
+    { group: 'SOC Actions', kind: 'action', title: `Toggle Range Firewall (Current: ${state.rangeMode.toUpperCase()})`, sub: 'rangectl', search: 'toggle range firewall nat airgap isolation', run: () => toggleRange() },
+    { group: 'SOC Actions', kind: 'action', title: 'Force Refresh All Live Telemetry', sub: 'sync', search: 'refresh sync reload status telemetry', run: () => refresh(true) },
+    { group: 'Workspace Views', kind: 'view', title: 'Overview', sub: '#overview', search: 'overview dashboard siem', run: () => switchView('overview') },
+    { group: 'Workspace Views', kind: 'view', title: 'GRR DFIR & Endpoints', sub: '#endpoints', search: 'grr rapid response dfir endpoints vms fleetspeak', run: () => switchView('endpoints') },
+    { group: 'Workspace Views', kind: 'view', title: 'SOC Consoles', sub: '#consoles', search: 'soc consoles apps directory sso', run: () => switchView('consoles') },
+    { group: 'Workspace Views', kind: 'view', title: 'Alert Triage', sub: '#alerts', search: 'alerts elastic siem triage', run: () => switchView('alerts') },
+    { group: 'Workspace Views', kind: 'view', title: 'PurpleForge & MITRE ATT&CK', sub: '#purple', search: 'purple mitre attack matrix coverage', run: () => switchView('purple') },
+    { group: 'Workspace Views', kind: 'view', title: 'Pipelines & Hosts', sub: '#infra', search: 'pipelines tetragon ebpf clickhouse hosts', run: () => switchView('infra') },
+    { group: 'HomeLab', kind: 'app', ok: true, title: 'HomeLab Main Page', sub: 'lab.frenzel.lol', search: 'homelab lab main page hub train chat misc', run: () => window.open('https://lab.frenzel.lol/', '_blank', 'noopener') },
   ];
 
   palItems = catalog.filter(x => !q || x.search.includes(q));
