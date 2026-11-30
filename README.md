@@ -10,7 +10,7 @@ Single source of truth for the self-hosted **Home SOC**, **ColabTrain (`ctrain`)
 homelab/
 ├── home-soc/                    # Tailscale-only Homelab SOC & KVM Cyber Range
 │   ├── rules/
-│   │   ├── sigma/               # 12 Sigma detection rules -> Elastic EQL & ClickHouse OCSF
+│   │   ├── sigma/               # Sigma detection rules -> Elastic EQL & ClickHouse OCSF
 │   │   ├── fixtures/            # Positive attack + benign-twin regression fixtures
 │   │   ├── yara/                # homelab_soc.yar + daily IOC/YARA hunter
 │   │   ├── suricata/            # soc-range.rules (NIDS)
@@ -19,7 +19,7 @@ homelab/
 │   ├── purple-assistant/        # purple-01 (10.66.66.50) OpenCode Purple-Team AI
 │   ├── grr/                     # Sanitized GRR Rapid Response DFIR stack
 │   ├── portal/                  # SOC Command Center UI & API
-│   ├── integrations/            # n8n SOAR, NocoBase, Kibana pivots, Elastic->OCSF
+│   ├── integrations/            # n8n SOAR, NocoBase, Kibana, Elastic->OCSF
 │   ├── infra/                   # daybreak, eclipse cyber range, Google Drive tiering
 │   ├── packages/homelab_soc/    # Core SOC Python package (dac, detector_bus, mcp_soc, rangectl)
 │   └── tests/                   # 30 pytest tests
