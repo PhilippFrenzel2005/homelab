@@ -1234,14 +1234,25 @@ print(tok.decode(out[0][inputs.input_ids.shape[1]:], skip_special_tokens=True))
         vm_created = False
 
         try:
-            # 1. Provision Colab VM
-            self.store.update_job(job_id, status="provisioning", started_at=utc_now())
+            # 1. Provision Colab VM (either persistent GPU queue or immediate assign)
+            queue_mode = bool(cfg.get("queue_until_ready"))
+            max_wait_sec = float(cfg.get("max_wait_sec") or 7200.0)
+            queue_poll_sec = float(cfg.get("queue_poll_sec") or 15.0)
             fb_hw: list[str] = [str(x).strip() for x in (cfg.get("fallback_hardware") or []) if str(x).strip()]
-            fb_note = f" fallback={fb_hw}" if fb_hw else ""
-            self.store.append_log(
-                job_id,
-                f"[ctrain] Provisioning Colab VM session={session} hardware={job['hardware']} high_mem={job['high_mem']}{fb_note}...",
-            )
+            pool_list = [job["hardware"], *fb_hw]
+
+            self.store.update_job(job_id, status="queued" if queue_mode else "provisioning", started_at=utc_now())
+            if queue_mode:
+                self.store.append_log(
+                    job_id,
+                    f"[ctrain] Queuing for Colab GPU pool={pool_list} high_mem={job['high_mem']} (max wait {int(max_wait_sec // 60)}m)...",
+                )
+            else:
+                fb_note = f" fallback={fb_hw}" if fb_hw else ""
+                self.store.append_log(
+                    job_id,
+                    f"[ctrain] Provisioning Colab VM session={session} hardware={job['hardware']} high_mem={job['high_mem']}{fb_note}...",
+                )
 
             def _set_proc(p: Any) -> None:
                 self._set_active_proc(job_id, p)
@@ -1260,6 +1271,9 @@ print(tok.decode(out[0][inputs.input_ids.shape[1]:], skip_special_tokens=True))
                     fallback_hardware=fb_hw,
                     retries_per_hw=2 if fb_hw else 4,
                     retry_backoff_sec=3.0,
+                    queue_until_ready=queue_mode,
+                    max_wait_sec=max_wait_sec,
+                    queue_poll_sec=queue_poll_sec,
                     stop_event=stop_ev,
                     on_line=_log_line,
                 )
@@ -1280,6 +1294,7 @@ print(tok.decode(out[0][inputs.input_ids.shape[1]:], skip_special_tokens=True))
                 )
                 vm_created = True
                 url = self.client.get_url(session, config_path=cfg_path)
+            self.store.update_job(job_id, status="provisioning")
             hw_detected = self._detect_hardware(job_id, session, cfg_path, on_proc=_set_proc)
             self.store.update_job(job_id, colab_url=url, gpu_detected=hw_detected or job["hardware"])
             self.store.append_log(job_id, f"[ctrain] Allocated runtime: {hw_detected or job['hardware']}")
@@ -1670,11 +1685,457 @@ print(tok.decode(out[0][inputs.input_ids.shape[1]:], skip_special_tokens=True))
                 stop_ev.wait(self.poll_interval_sec)
 
         except Exception as exc:
+            if stop_ev.is_set():
+                return
             self.store.append_log(job_id, f"[ctrain] ERROR: {exc}")
             self.store.update_job(job_id, status="failed", error=str(exc), finished_at=utc_now())
             auto_stop = True
         finally:
             if vm_created and auto_stop and not stop_ev.is_set():
+                self._stop_gpu_monitor(job_id)
+                self.store.append_log(job_id, f"[ctrain] Auto-stop enabled — releasing Colab VM session={session}...")
+                try:
+                    self._release_vm(job_id, session, cfg_path)
+                    self.store.append_log(job_id, "[ctrain] Colab VM released.")
+                except Exception as exc:
+                    self.store.append_log(job_id, f"[ctrain] Auto-stop warning: {exc}")
+            with self._lock:
+                self._stop_events.pop(job_id, None)
+                self._threads.pop(job_id, None)
+
+    def _ensure_ready_for_action(self, job_id: str) -> tuple[dict[str, Any], Path]:
+        job = self.store.get_job(job_id)
+        if not job:
+            raise KeyError(f"Job {job_id!r} not found")
+        if job["status"] != "ready":
+            raise ValueError(f"GPU VM is not ready (status={job['status']})")
+        cfg_path = self.store.session_config_path(job_id)
+        if not cfg_path.exists():
+            raise RuntimeError(f"Session config not found for job {job_id}")
+        with self._lock:
+            existing_t = self._threads.get(job_id)
+            if existing_t is not None and existing_t.is_alive():
+                raise KernelBusyError("Another operation is already running on this GPU VM")
+        return job, cfg_path
+
+    def host_model_on_job(
+        self,
+        job_id: str,
+        drive_model: str,
+        *,
+        packages: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Pull & prepare a Google Drive AI model directly on an already-ready GPU VM."""
+        job, cfg_path = self._ensure_ready_for_action(job_id)
+        safe_model = sanitize_model_name(drive_model)
+        pkgs = [str(p).strip() for p in (packages if packages is not None else ["transformers", "accelerate"]) if str(p).strip()]
+        session = job["session_name"]
+
+        new_cfg = dict(job.get("config") or {})
+        new_cfg["drive_model"] = safe_model
+        new_cfg["packages"] = pkgs
+        updated = self.store.update_job(job_id, status="syncing", error="", config=new_cfg)
+        assert updated is not None
+
+        stop_ev = threading.Event()
+        t = threading.Thread(
+            target=self._host_model_thread,
+            args=(job_id, session, cfg_path, safe_model, pkgs, stop_ev),
+            daemon=True,
+            name=f"ctrain-host-{job_id}",
+        )
+        with self._lock:
+            self._stop_events[job_id] = stop_ev
+            self._threads[job_id] = t
+        t.start()
+        return updated
+
+    def _host_model_thread(
+        self,
+        job_id: str,
+        session: str,
+        cfg_path: Path,
+        model_name: str,
+        packages: list[str],
+        stop_ev: threading.Event,
+    ) -> None:
+        def _set_proc(p: Any) -> None:
+            self._set_active_proc(job_id, p)
+
+        def _log_line(ln: str) -> None:
+            if ln.strip():
+                self.store.append_log(job_id, f"[colab] {ln}")
+
+        try:
+            remote_dir = self._load_drive_model_into_vm(job_id, session, cfg_path, model_name)
+            if stop_ev.is_set():
+                return
+            if packages:
+                self.store.update_job(job_id, status="installing")
+                self.store.append_log(job_id, f"[ctrain] Ensuring dependencies ({packages})...")
+                if self.bridge is not None:
+                    install_code = (
+                        "import shutil, subprocess, sys\n"
+                        f"pkg_args = {packages!r}\n"
+                        "cmds = [['uv', 'pip', 'install', '--system', *pkg_args], [sys.executable, '-m', 'pip', 'install', '-q', *pkg_args]]\n"
+                        "if shutil.which('uv') is None:\n"
+                        "    cmds = cmds[1:]\n"
+                        "last_rc = 1\n"
+                        "for cmd in cmds:\n"
+                        "    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)\n"
+                        "    assert p.stdout is not None\n"
+                        "    for ln in p.stdout:\n"
+                        "        ln = ln.rstrip()\n"
+                        "        if ln:\n"
+                        "            print(ln, flush=True)\n"
+                        "    last_rc = p.wait()\n"
+                        "    if last_rc == 0:\n"
+                        "        break\n"
+                        "if last_rc != 0:\n"
+                        "    raise RuntimeError(f'Package installation failed (rc={last_rc})')\n"
+                    )
+                    self._run_kernel_code(job_id, session, cfg_path, install_code, timeout=600, check=True, on_line=_log_line, on_proc=_set_proc)
+                else:
+                    self.client.install(session, packages=packages, config_path=cfg_path, on_line=_log_line, on_proc=_set_proc)
+            if stop_ev.is_set():
+                return
+            self.store.append_log(job_id, f"[ctrain] Model '{model_name}' ready at {remote_dir} — Chat & OpenAI /v1 API active.")
+            self.store.update_job(job_id, status="ready", error="")
+            self._start_gpu_monitor(job_id)
+        except Exception as exc:
+            if stop_ev.is_set():
+                return
+            self.store.append_log(job_id, f"[ctrain] ERROR hosting model: {exc}")
+            # Keep the live GPU VM usable in ready state so user can retry or switch tasks
+            self.store.update_job(job_id, status="ready", error=str(exc))
+        finally:
+            with self._lock:
+                self._stop_events.pop(job_id, None)
+                self._threads.pop(job_id, None)
+
+    def run_workload_on_job(self, job_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Run a training workload (llm_preset, script_repo, or notebook) directly on an already-ready GPU VM."""
+        job, cfg_path = self._ensure_ready_for_action(job_id)
+        mode = str(payload.get("mode") or "llm_preset").strip()
+        if mode not in ("llm_preset", "script_repo", "notebook"):
+            raise ValueError(f"Unsupported workload mode: {mode!r}")
+
+        preset = str(payload.get("preset") or "").strip()
+        if mode == "llm_preset" and preset not in PRESET_BY_ID:
+            raise ValueError(f"Unknown preset {preset!r}. Available: {', '.join(PRESET_BY_ID)}")
+
+        # Pre-flight validate paths
+        validate_payload = {**payload, "mode": mode, "preset": preset}
+        self._validate_job_payload(validate_payload)
+
+        merged_cfg = dict(job.get("config") or {})
+        for k in (
+            "preset", "preset_params", "script_path", "notebook_path", "sync_dir",
+            "requirements_path", "dataset_path", "drive_model", "packages", "script_args", "env",
+        ):
+            if k in payload and payload[k] is not None:
+                merged_cfg[k] = payload[k]
+        auto_stop = bool(payload.get("auto_stop", False))
+        drive_sync = bool(payload.get("drive_sync", True))
+        session = job["session_name"]
+
+        updated = self.store.update_job(
+            job_id,
+            status="syncing",
+            mode=mode,
+            preset=preset,
+            auto_stop=auto_stop,
+            drive_sync=drive_sync,
+            error="",
+            exit_code=None,
+            config=merged_cfg,
+        )
+        assert updated is not None
+
+        stop_ev = threading.Event()
+        t = threading.Thread(
+            target=self._run_workload_on_live_vm_thread,
+            args=(job_id, session, cfg_path, mode, preset, merged_cfg, drive_sync, auto_stop, stop_ev),
+            daemon=True,
+            name=f"ctrain-run-{job_id}",
+        )
+        with self._lock:
+            self._stop_events[job_id] = stop_ev
+            self._threads[job_id] = t
+        t.start()
+        return updated
+
+    def _run_workload_on_live_vm_thread(
+        self,
+        job_id: str,
+        session: str,
+        cfg_path: Path,
+        mode: str,
+        preset: str,
+        cfg: dict[str, Any],
+        drive_sync: bool,
+        auto_stop: bool,
+        stop_ev: threading.Event,
+    ) -> None:
+        def _set_proc(p: Any) -> None:
+            self._set_active_proc(job_id, p)
+
+        def _log_line(ln: str) -> None:
+            if ln.strip():
+                self.store.append_log(job_id, f"[colab] {ln}")
+
+        def _upload(local_p: Path, remote_p: str) -> None:
+            if self.bridge is not None and local_p.stat().st_size <= 8 * 1024 * 1024:
+                self.bridge.get(job_id, session, cfg_path).upload_file(local_p, remote_p)
+            else:
+                self.client.upload(session, local_p, remote_p, config_path=cfg_path, on_proc=_set_proc)
+
+        try:
+            self.store.append_log(job_id, f"[ctrain] Starting {mode} workload on live VM session={session}...")
+            self._run_kernel_code(
+                job_id,
+                session,
+                cfg_path,
+                "from pathlib import Path\nPath('/content/outputs').mkdir(parents=True, exist_ok=True)\nPath('/content/.ctrain').mkdir(parents=True, exist_ok=True)\n",
+                timeout=60,
+                on_proc=_set_proc,
+            )
+
+            sync_dir_raw = str(cfg.get("sync_dir") or "").strip()
+            if sync_dir_raw:
+                sync_dir = Path(sync_dir_raw).expanduser().resolve()
+                with tempfile.TemporaryDirectory() as tmpd:
+                    tar_p = Path(tmpd) / "workspace.tar.gz"
+                    nfiles = pack_workspace_tarball(sync_dir, tar_p)
+                    self.store.append_log(job_id, f"[ctrain] Uploading workspace {sync_dir} ({nfiles} files)...")
+                    _upload(tar_p, "/content/.ctrain/workspace.tar.gz")
+                self._run_kernel_code(
+                    job_id,
+                    session,
+                    cfg_path,
+                    "import tarfile\nfrom pathlib import Path\nPath('/content/work').mkdir(parents=True, exist_ok=True)\n"
+                    "with tarfile.open('/content/.ctrain/workspace.tar.gz', 'r:gz') as tf:\n"
+                    "    tf.extractall('/content/work', filter='data')\n"
+                    "Path('/content/.ctrain/workspace.tar.gz').unlink(missing_ok=True)\n",
+                    timeout=180,
+                    on_proc=_set_proc,
+                )
+
+            dataset_path_raw = str(cfg.get("dataset_path") or "").strip()
+            if dataset_path_raw and Path(dataset_path_raw).expanduser().is_file():
+                dp = Path(dataset_path_raw).expanduser().resolve()
+                self._run_kernel_code(job_id, session, cfg_path, "from pathlib import Path; Path('/content/data').mkdir(exist_ok=True)", timeout=45, on_proc=_set_proc)
+                self.store.append_log(job_id, f"[ctrain] Uploading dataset {dp.name}...")
+                _upload(dp, f"/content/data/{dp.name}")
+
+            drive_model_raw = str(cfg.get("drive_model") or "").strip()
+            loaded_model_dir = ""
+            if drive_model_raw:
+                loaded_model_dir = self._load_drive_model_into_vm(job_id, session, cfg_path, drive_model_raw)
+
+            packages: list[str] = [str(p).strip() for p in (cfg.get("packages") or []) if str(p).strip()]
+            req_path_raw = str(cfg.get("requirements_path") or "").strip()
+            if mode == "llm_preset":
+                for p in (PRESET_BY_ID.get(preset, {}).get("default_packages") or []):
+                    if p not in packages:
+                        packages.append(p)
+
+            if packages or req_path_raw:
+                self.store.update_job(job_id, status="installing")
+                req_file = Path(req_path_raw).expanduser().resolve() if req_path_raw else None
+                self.store.append_log(job_id, f"[ctrain] Installing dependencies (req={req_file.name if req_file else 'none'}, packages={packages})...")
+                if self.bridge is not None:
+                    pip_args: list[str] = []
+                    if req_file:
+                        remote_req = f"/content/.ctrain/{req_file.name}"
+                        _upload(req_file, remote_req)
+                        pip_args.extend(["-r", remote_req])
+                    pip_args.extend(packages)
+                    install_code = (
+                        "import shutil, subprocess, sys\n"
+                        f"pkg_args = {pip_args!r}\n"
+                        "cmds = [['uv', 'pip', 'install', '--system', *pkg_args], [sys.executable, '-m', 'pip', 'install', *pkg_args]]\n"
+                        "if shutil.which('uv') is None:\n    cmds = cmds[1:]\n"
+                        "last_rc = 1\n"
+                        "for cmd in cmds:\n"
+                        "    print('Running: ' + ' '.join(cmd), flush=True)\n"
+                        "    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)\n"
+                        "    assert p.stdout is not None\n"
+                        "    for ln in p.stdout:\n"
+                        "        ln = ln.rstrip()\n"
+                        "        if ln: print(ln, flush=True)\n"
+                        "    last_rc = p.wait()\n"
+                        "    if last_rc == 0: break\n"
+                        "if last_rc != 0: raise RuntimeError(f'Package installation failed (rc={last_rc})')\n"
+                    )
+                    self._run_kernel_code(job_id, session, cfg_path, install_code, timeout=600, check=True, on_line=_log_line, on_proc=_set_proc)
+                else:
+                    self.client.install(session, packages=packages or None, requirements_file=req_file, config_path=cfg_path, on_line=_log_line, on_proc=_set_proc)
+
+            if stop_ev.is_set():
+                return
+
+            if mode == "notebook":
+                nb_path = Path(str(cfg.get("notebook_path") or "")).expanduser().resolve()
+                self.store.update_job(job_id, status="running")
+                self.store.append_log(job_id, f"[ctrain] Executing notebook {nb_path.name}...")
+                nb_res = self.client.run_notebook(
+                    session, nb_path, config_path=cfg_path,
+                    on_line=lambda ln: self.store.append_log(job_id, ln), on_proc=_set_proc,
+                )
+                out_nb = nb_path.with_name(f"{nb_path.stem}_output.ipynb")
+                adir = self.store.artifacts_dir(job_id)
+                if out_nb.exists():
+                    shutil.copy2(out_nb, adir / out_nb.name)
+                self._collect_outputs(job_id, session, cfg_path, drive_sync)
+                next_st = ("completed" if nb_res.returncode == 0 else "failed") if auto_stop else "ready"
+                self.store.update_job(
+                    job_id, status=next_st, exit_code=nb_res.returncode,
+                    error="" if nb_res.returncode == 0 else f"Notebook exited with rc={nb_res.returncode}",
+                    finished_at=utc_now() if auto_stop else "",
+                )
+                return
+
+            run_cwd = "/content/work" if sync_dir_raw else "/content"
+            if mode == "llm_preset":
+                pp = dict(cfg.get("preset_params") or cfg)
+                if loaded_model_dir:
+                    pp["base_model"] = loaded_model_dir
+                pp_ds = str(pp.get("dataset") or "").strip()
+                if pp_ds and Path(pp_ds).expanduser().is_file():
+                    dp = Path(pp_ds).expanduser().resolve()
+                    self._run_kernel_code(job_id, session, cfg_path, "from pathlib import Path; Path('/content/data').mkdir(exist_ok=True)", timeout=45, on_proc=_set_proc)
+                    _upload(dp, f"/content/data/{dp.name}")
+                    pp["dataset"] = f"/content/data/{dp.name}"
+                script_text = generate_llm_training_script(preset, pp)
+                local_gen = self.store.run_dir(job_id) / "generated_train.py"
+                local_gen.write_text(script_text, encoding="utf-8")
+                _upload(local_gen, "/content/.ctrain/train.py")
+                remote_script = "/content/.ctrain/train.py"
+            else:
+                sp_raw = str(cfg.get("script_path") or "").strip()
+                sp_local = Path(sp_raw).expanduser()
+                if sync_dir_raw:
+                    sync_dir_res = Path(sync_dir_raw).expanduser().resolve()
+                    if not sp_local.is_absolute():
+                        remote_script = f"/content/work/{sp_raw.removeprefix('./')}"
+                    else:
+                        try:
+                            rel = sp_local.resolve().relative_to(sync_dir_res)
+                            remote_script = f"/content/work/{rel}"
+                        except ValueError:
+                            _upload(sp_local.resolve(), f"/content/.ctrain/{sp_local.name}")
+                            remote_script = f"/content/.ctrain/{sp_local.name}"
+                else:
+                    _upload(sp_local.resolve(), f"/content/.ctrain/{sp_local.name}")
+                    remote_script = f"/content/.ctrain/{sp_local.name}"
+
+            script_args = shlex.split(str(cfg.get("script_args") or ""))
+            extra_env = {str(k): str(v) for k, v in (cfg.get("env") or {}).items() if str(k).strip()}
+            default_hf_tok = resolve_hf_token()
+            if default_hf_tok and "HF_TOKEN" not in extra_env:
+                extra_env["HF_TOKEN"] = default_hf_tok
+            if loaded_model_dir:
+                extra_env["CTRAIN_MODEL_DIR"] = loaded_model_dir
+                extra_env["CTRAIN_MODEL_NAME"] = Path(loaded_model_dir).name
+
+            cmd_list = ["python3", "-u", remote_script, *script_args]
+            launch_code = (
+                "import json, os, subprocess\nfrom pathlib import Path\n"
+                "Path('/content/.ctrain').mkdir(parents=True, exist_ok=True)\n"
+                "for fn in ('run.log', 'metrics.jsonl', 'exit_code.txt'):\n"
+                "    (Path('/content/.ctrain') / fn).unlink(missing_ok=True)\n"
+                f"env = {{**os.environ, **{json.dumps(extra_env)!s}, 'CTRAIN_METRICS_PATH': '/content/.ctrain/metrics.jsonl', 'CTRAIN_OUTPUT_DIR': '/content/outputs'}}\n"
+                f"cmd = {json.dumps(cmd_list)}\n"
+                f"cwd = {json.dumps(run_cwd)}\n"
+                "wrapper = (\n"
+                "    'import json, os, subprocess, sys; '\n"
+                "    'fh = open(\"/content/.ctrain/run.log\", \"w\", encoding=\"utf-8\"); '\n"
+                "    'p = subprocess.run(' + repr(cmd) + ', cwd=' + repr(cwd) + ', stdout=fh, stderr=subprocess.STDOUT); '\n"
+                "    'fh.close(); '\n"
+                "    'open(\"/content/.ctrain/exit_code.txt\", \"w\").write(str(p.returncode))'\n"
+                ")\n"
+                "proc = subprocess.Popen([os.sys.executable, '-c', wrapper], env=env, start_new_session=True)\n"
+                "Path('/content/.ctrain/pid.txt').write_text(str(proc.pid))\n"
+                "print(f'LAUNCHED_PID={proc.pid}')\n"
+            )
+            self.store.update_job(job_id, status="running")
+            self.store.append_log(job_id, f"[ctrain] Launching training: {' '.join(cmd_list)} (cwd={run_cwd})")
+            self._run_kernel_code(job_id, session, cfg_path, launch_code, timeout=90, on_proc=_set_proc)
+
+            log_offset = 0
+            metric_lines_seen = 0
+            consecutive_poll_errors = 0
+            while not stop_ev.is_set():
+                poll_code = (
+                    "import json, subprocess\nfrom pathlib import Path\n"
+                    f"off = {log_offset}\nm_seen = {metric_lines_seen}\n"
+                    "lp = Path('/content/.ctrain/run.log')\nmp = Path('/content/.ctrain/metrics.jsonl')\nep = Path('/content/.ctrain/exit_code.txt')\n"
+                    "chunk = ''\nnew_off = off\n"
+                    "if lp.exists():\n    data = lp.read_bytes()\n    if len(data) > off:\n"
+                    "        chunk = data[off:off+65536].decode('utf-8', errors='replace')\n        new_off = off + len(data[off:off+65536])\n"
+                    "new_m = []\nm_total = m_seen\n"
+                    "if mp.exists():\n    lines = mp.read_text(encoding='utf-8', errors='replace').splitlines()\n"
+                    "    m_total = len(lines)\n    if m_total > m_seen: new_m = lines[m_seen:m_seen+200]\n"
+                    "ec = int(ep.read_text().strip()) if ep.exists() and ep.read_text().strip() else None\n"
+                    "gpu = {}\n"
+                    "try:\n    g = subprocess.check_output(['nvidia-smi','--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw','--format=csv,noheader,nounits'],text=True,timeout=4).strip().splitlines()[0].split(',')\n"
+                    "    gpu = {'gpu_util': float(g[0]), 'vram_used_mb': float(g[1]), 'vram_total_mb': float(g[2]), 'gpu_temp_c': float(g[3]), 'gpu_power_w': float(g[4])}\n"
+                    "except Exception: pass\n"
+                    "print('POLL_JSON=' + json.dumps({'chunk': chunk, 'new_off': new_off, 'new_metrics': new_m, 'm_total': m_total, 'exit_code': ec, **gpu}))\n"
+                )
+                _p_ok, p_stdout, p_stderr = self._run_kernel_code(job_id, session, cfg_path, poll_code, timeout=60, check=False, on_proc=_set_proc)
+                if "appears to be lost" in f"{p_stdout}\n{p_stderr}":
+                    raise RuntimeError("Colab runtime session was lost during training")
+                polled: dict[str, Any] | None = None
+                for ln in p_stdout.splitlines():
+                    if ln.startswith("POLL_JSON="):
+                        try:
+                            polled = json.loads(ln[10:])
+                        except ValueError:
+                            polled = None
+                        break
+                if polled:
+                    consecutive_poll_errors = 0
+                    log_offset = int(polled.get("new_off") or log_offset)
+                    metric_lines_seen = int(polled.get("m_total") or metric_lines_seen)
+                    chunk = str(polled.get("chunk") or "")
+                    if chunk:
+                        self.store.append_log(job_id, chunk)
+                        for cln in chunk.splitlines():
+                            parsed_m = extract_metrics_from_line(cln)
+                            if parsed_m:
+                                self.store.append_metric(job_id, parsed_m)
+                    for ml in polled.get("new_metrics") or []:
+                        parsed_m = extract_metrics_from_line(str(ml))
+                        if parsed_m:
+                            self.store.append_metric(job_id, parsed_m)
+                    if polled.get("gpu_util") is not None:
+                        self.store.append_metric(job_id, {k: polled[k] for k in ("gpu_util", "vram_used_mb", "vram_total_mb", "gpu_temp_c", "gpu_power_w") if polled.get(k) is not None})
+                    ec = polled.get("exit_code")
+                    if ec is not None:
+                        self._collect_outputs(job_id, session, cfg_path, drive_sync)
+                        ec_int = int(ec)
+                        next_st = ("completed" if ec_int == 0 else "failed") if auto_stop else "ready"
+                        self.store.update_job(
+                            job_id, status=next_st, exit_code=ec_int,
+                            finished_at=utc_now() if auto_stop else "",
+                            error="" if ec_int == 0 else f"Training script exited with code {ec_int}",
+                        )
+                        self.store.append_log(job_id, f"[ctrain] Training finished (exit_code={ec_int}) — VM status={next_st}.")
+                        break
+                else:
+                    consecutive_poll_errors += 1
+                    if consecutive_poll_errors >= 5:
+                        raise RuntimeError("Colab runtime stopped responding to training polls")
+                stop_ev.wait(self.poll_interval_sec)
+        except Exception as exc:
+            if stop_ev.is_set():
+                return
+            self.store.append_log(job_id, f"[ctrain] ERROR running workload: {exc}")
+            self.store.update_job(job_id, status="failed" if auto_stop else "ready", error=str(exc), finished_at=utc_now() if auto_stop else "")
+        finally:
+            if auto_stop and not stop_ev.is_set():
                 self._stop_gpu_monitor(job_id)
                 self.store.append_log(job_id, f"[ctrain] Auto-stop enabled — releasing Colab VM session={session}...")
                 try:

@@ -329,10 +329,13 @@ class ColabControlPlane:
         fallback_hardware: list[str] | None = None,
         retries_per_hw: int = 3,
         retry_backoff_sec: float = 3.0,
+        queue_until_ready: bool = False,
+        max_wait_sec: float = 7200.0,
+        queue_poll_sec: float = 15.0,
         stop_event: threading.Event | None = None,
         on_line: Callable[[str], None] | None = None,
     ) -> LiveAssignment:
-        """Provision a Colab VM in-process over IPv4 with fast retries, orphan recovery, and optional GPU fallback."""
+        """Provision a Colab VM in-process over IPv4 with fast retries, orphan recovery, optional GPU fallback, and persistent queuing."""
         primary = normalize_hardware(hardware)
         candidates: list[str] = [primary]
         for fb in fallback_hardware or []:
@@ -367,128 +370,154 @@ class ColabControlPlane:
             known_endpoints = set()
 
         url = f"{COLAB_DOMAIN}/tun/m/assign"
-        errors: list[str] = []
+        started_mono = time.monotonic()
+        round_num = 0
+        rejected_hw: set[str] = set()
 
-        for hw_idx, hw in enumerate(candidates):
-            _check_stopped()
-            meta = HARDWARE_BY_ID[hw]
-            kind = meta["kind"]
-            use_hm = bool(high_mem and meta.get("high_mem_ok"))
-            if hw_idx > 0:
-                _emit(f"Trying fallback hardware {hw}...")
+        while True:
+            round_num += 1
+            active_candidates = [hw for hw in candidates if hw not in rejected_hw]
+            if not active_candidates:
+                raise RuntimeError(f"All requested hardware targets were rejected: {', '.join(candidates)}")
 
-            base_params: dict[str, str] = {"authuser": "0"}
-            if kind == "gpu":
-                base_params["variant"] = "GPU"
-                base_params["accelerator"] = hw
-            elif kind == "tpu":
-                base_params["variant"] = "TPU"
-                base_params["accelerator"] = hw
-            if use_hm:
-                base_params["shape"] = "hm"
+            if queue_until_ready:
+                elapsed_s = int(time.monotonic() - started_mono)
+                if round_num > 1:
+                    mins, secs = divmod(elapsed_s, 60)
+                    _emit(f"Queue round #{round_num} ({mins:02d}:{secs:02d} elapsed) — probing {', '.join(active_candidates)}...")
 
-            max_attempts = max(1, int(retries_per_hw))
-            last_hw_err = ""
+            errors: list[str] = []
+            max_attempts = 1 if queue_until_ready else max(1, int(retries_per_hw))
 
-            for attempt in range(1, max_attempts + 1):
+            for hw_idx, hw in enumerate(active_candidates):
                 _check_stopped()
-                params = {**base_params, "nbh": self._make_nbh()}
-                headers = self._auth_headers()
+                meta = HARDWARE_BY_ID[hw]
+                kind = meta["kind"]
+                use_hm = bool(high_mem and meta.get("high_mem_ok"))
+                if hw_idx > 0 and not queue_until_ready:
+                    _emit(f"Trying fallback hardware {hw}...")
 
-                # Step 1: GET /tun/m/assign for XSRF token
-                r_get = self._http.get(url, params=params, headers=headers, timeout=25.0)
-                if r_get.status_code == 401:
-                    headers = self._auth_headers(force_refresh=True)
+                base_params: dict[str, str] = {"authuser": "0"}
+                if kind == "gpu":
+                    base_params["variant"] = "GPU"
+                    base_params["accelerator"] = hw
+                elif kind == "tpu":
+                    base_params["variant"] = "TPU"
+                    base_params["accelerator"] = hw
+                if use_hm:
+                    base_params["shape"] = "hm"
+
+                last_hw_err = ""
+
+                for attempt in range(1, max_attempts + 1):
+                    _check_stopped()
+                    params = {**base_params, "nbh": self._make_nbh()}
+                    headers = self._auth_headers()
+
+                    # Step 1: GET /tun/m/assign for XSRF token
                     r_get = self._http.get(url, params=params, headers=headers, timeout=25.0)
+                    if r_get.status_code == 401:
+                        headers = self._auth_headers(force_refresh=True)
+                        r_get = self._http.get(url, params=params, headers=headers, timeout=25.0)
 
-                if r_get.status_code == 400:
-                    last_hw_err = f"Colab rejected {hw} (HTTP 400)"
-                    _emit(last_hw_err)
-                    break
-                if not r_get.is_success:
-                    last_hw_err = f"Colab assign pre-flight for {hw} returned HTTP {r_get.status_code}"
-                    _emit(f"{last_hw_err} (attempt {attempt}/{max_attempts})")
-                    if attempt < max_attempts:
-                        _sleep_cancellable(retry_backoff_sec * attempt)
-                    continue
-
-                get_body = json.loads(_strip_xssi(r_get.text).strip() or "{}")
-                if get_body.get("endpoint") and get_body.get("runtimeProxyInfo"):
-                    assigned = self._parse_live_assignment(get_body)
-                    if cfg_path is not None:
-                        self.write_session_config(cfg_path, session_name, assigned)
-                    self.invalidate_cache()
-                    return assigned
-
-                xsrf = str(get_body.get("token") or "")
-                if not xsrf:
-                    last_hw_err = f"Colab did not return an assignment token for {hw}"
-                    _emit(last_hw_err)
-                    break
-
-                # Step 2: POST /tun/m/assign
-                post_headers = {**headers, "X-Goog-Colab-Token": xsrf}
-                try:
-                    r_post = self._http.post(url, params=params, headers=post_headers, timeout=75.0)
-                except httpx.TimeoutException:
-                    last_hw_err = f"Colab {hw} allocation timed out (attempt {attempt}/{max_attempts})"
-                    _emit(last_hw_err)
-                    r_post = None
-
-                if r_post is not None and r_post.is_success:
-                    post_body = json.loads(_strip_xssi(r_post.text).strip() or "{}")
-                    assigned = self._parse_live_assignment(post_body)
-                    if not assigned.endpoint:
-                        last_hw_err = f"Colab {hw} returned empty assignment"
+                    if r_get.status_code == 400:
+                        last_hw_err = f"Colab rejected {hw} (HTTP 400)"
+                        rejected_hw.add(hw)
                         _emit(last_hw_err)
+                        break
+                    if not r_get.is_success:
+                        last_hw_err = f"Colab assign pre-flight for {hw} returned HTTP {r_get.status_code}"
+                        _emit(f"{last_hw_err} (attempt {attempt}/{max_attempts})")
+                        if attempt < max_attempts:
+                            _sleep_cancellable(retry_backoff_sec * attempt)
                         continue
-                    if cfg_path is not None:
-                        self.write_session_config(cfg_path, session_name, assigned)
-                    self.invalidate_cache()
-                    _emit(f"Session READY ({assigned.accelerator}, endpoint={assigned.endpoint}).")
-                    return assigned
 
-                status = r_post.status_code if r_post is not None else 504
-                if status == 412:
-                    raise RuntimeError(f"Colab refused {hw} allocation (HTTP 412: too many active sessions or quota limit)")
-                if status == 400:
-                    last_hw_err = f"Colab rejected {hw} (HTTP 400: unsupported or unentitled hardware)"
+                    get_body = json.loads(_strip_xssi(r_get.text).strip() or "{}")
+                    if get_body.get("endpoint") and get_body.get("runtimeProxyInfo"):
+                        assigned = self._parse_live_assignment(get_body)
+                        if cfg_path is not None:
+                            self.write_session_config(cfg_path, session_name, assigned)
+                        self.invalidate_cache()
+                        return assigned
+
+                    xsrf = str(get_body.get("token") or "")
+                    if not xsrf:
+                        last_hw_err = f"Colab did not return an assignment token for {hw}"
+                        _emit(last_hw_err)
+                        break
+
+                    # Step 2: POST /tun/m/assign
+                    post_headers = {**headers, "X-Goog-Colab-Token": xsrf}
+                    try:
+                        r_post = self._http.post(url, params=params, headers=post_headers, timeout=75.0)
+                    except httpx.TimeoutException:
+                        last_hw_err = f"Colab {hw} allocation timed out"
+                        _emit(last_hw_err)
+                        r_post = None
+
+                    if r_post is not None and r_post.is_success:
+                        post_body = json.loads(_strip_xssi(r_post.text).strip() or "{}")
+                        assigned = self._parse_live_assignment(post_body)
+                        if not assigned.endpoint:
+                            last_hw_err = f"Colab {hw} returned empty assignment"
+                            _emit(last_hw_err)
+                            continue
+                        if cfg_path is not None:
+                            self.write_session_config(cfg_path, session_name, assigned)
+                        self.invalidate_cache()
+                        _emit(f"Session READY ({assigned.accelerator}, endpoint={assigned.endpoint}).")
+                        return assigned
+
+                    status = r_post.status_code if r_post is not None else 504
+                    if status == 412:
+                        raise RuntimeError(f"Colab refused {hw} allocation (HTTP 412: too many active sessions or quota limit)")
+                    if status == 400:
+                        last_hw_err = f"Colab rejected {hw} (HTTP 400: unsupported or unentitled hardware)"
+                        rejected_hw.add(hw)
+                        _emit(last_hw_err)
+                        break
+
+                    # Check if Colab actually finished allocating right after GFE's 30s 503 cutoff
+                    if status in (502, 503, 504):
+                        try:
+                            live_now = self.fetch_assignments()
+                            expected_acc = "NONE" if kind == "cpu" else hw
+                            for cand in live_now:
+                                if cand.endpoint not in known_endpoints and cand.accelerator.upper() == expected_acc.upper():
+                                    if cfg_path is not None:
+                                        self.write_session_config(cfg_path, session_name, cand)
+                                    self.invalidate_cache()
+                                    _emit(f"Recovered {cand.accelerator} runtime after HTTP {status} (endpoint={cand.endpoint}).")
+                                    return cand
+                        except Exception:
+                            pass
+
+                        last_hw_err = f"Colab {hw} unavailable (HTTP {status})"
+                        if attempt < max_attempts:
+                            delay = min(10.0, retry_backoff_sec * attempt)
+                            _emit(f"{last_hw_err} — retrying {hw} ({attempt}/{max_attempts}) in {delay:.0f}s...")
+                            _sleep_cancellable(delay)
+                        else:
+                            _emit(f"{last_hw_err}" + ("" if queue_until_ready else f" after {max_attempts} attempts."))
+                        continue
+
+                    last_hw_err = f"Colab {hw} allocation failed (HTTP {status})"
                     _emit(last_hw_err)
                     break
 
-                # Check if Colab actually finished allocating right after GFE's 30s 503 cutoff
-                if status in (502, 503, 504):
-                    try:
-                        live_now = self.fetch_assignments()
-                        expected_acc = "NONE" if kind == "cpu" else hw
-                        for cand in live_now:
-                            if cand.endpoint not in known_endpoints and cand.accelerator.upper() == expected_acc.upper():
-                                if cfg_path is not None:
-                                    self.write_session_config(cfg_path, session_name, cand)
-                                self.invalidate_cache()
-                                _emit(f"Recovered {cand.accelerator} runtime after HTTP {status} (endpoint={cand.endpoint}).")
-                                return cand
-                    except Exception:
-                        pass
+                if last_hw_err:
+                    errors.append(last_hw_err)
 
-                    last_hw_err = f"Colab {hw} unavailable (HTTP {status})"
-                    if attempt < max_attempts:
-                        delay = min(10.0, retry_backoff_sec * attempt)
-                        _emit(f"{last_hw_err} — retrying {hw} ({attempt}/{max_attempts}) in {delay:.0f}s...")
-                        _sleep_cancellable(delay)
-                    else:
-                        _emit(f"{last_hw_err} after {max_attempts} attempts.")
-                    continue
+            if not queue_until_ready:
+                summary = "; ".join(errors) if errors else f"Colab {primary} allocation failed"
+                raise RuntimeError(summary)
 
-                last_hw_err = f"Colab {hw} allocation failed (HTTP {status})"
-                _emit(last_hw_err)
-                break
+            elapsed_total = time.monotonic() - started_mono
+            if max_wait_sec > 0 and elapsed_total >= max_wait_sec:
+                raise RuntimeError(f"GPU queue timed out after {int(elapsed_total)}s ({'; '.join(errors)})")
 
-            if last_hw_err:
-                errors.append(last_hw_err)
-
-        summary = "; ".join(errors) if errors else f"Colab {primary} allocation failed"
-        raise RuntimeError(summary)
+            _emit(f"No GPU free yet — waiting {queue_poll_sec:.0f}s before round #{round_num + 1}...")
+            _sleep_cancellable(queue_poll_sec)
 
 
 def enrich_sessions_with_jobs(

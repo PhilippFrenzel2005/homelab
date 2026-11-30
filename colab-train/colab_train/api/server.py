@@ -91,6 +91,36 @@ class ModelLoadRequest(BaseModel):
     session_name: str = ""
 
 
+class GpuQueueRequest(BaseModel):
+    hardware_pool: list[str] = Field(..., min_length=1, max_length=8)
+    high_mem: bool = False
+    max_wait_min: int = Field(default=120, ge=1, le=720)
+    name: str = ""
+    session_name: str = ""
+
+
+class HostModelRequest(BaseModel):
+    drive_model: str = Field(..., min_length=1, max_length=200)
+    packages: list[str] = Field(default_factory=lambda: ["transformers", "accelerate"])
+
+
+class RunOnJobRequest(BaseModel):
+    mode: str = Field(default="llm_preset", pattern="^(script_repo|llm_preset|notebook)$")
+    preset: str = ""
+    preset_params: dict[str, Any] = Field(default_factory=dict)
+    script_path: str = ""
+    notebook_path: str = ""
+    sync_dir: str = ""
+    requirements_path: str = ""
+    dataset_path: str = ""
+    drive_model: str = ""
+    packages: list[str] = Field(default_factory=list)
+    script_args: str = ""
+    env: dict[str, str] = Field(default_factory=dict)
+    drive_sync: bool = True
+    auto_stop: bool = False
+
+
 class ExecRequest(BaseModel):
     code: str = Field(..., min_length=1, max_length=32768)
     mode: str = Field(default="auto", pattern="^(auto|shell|python)$")
@@ -441,6 +471,69 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         _invalidate_colab_cache()
+        return {"ok": True, "job": job}
+
+    @app.post("/api/gpu/queue", status_code=201)
+    def queue_gpu_vm(req: GpuQueueRequest, _op: str = Depends(require_operator)) -> dict[str, Any]:
+        pool = [h.strip() for h in req.hardware_pool if h and h.strip()]
+        if not pool:
+            raise HTTPException(status_code=400, detail="Select at least one hardware target")
+        primary = pool[0]
+        fallbacks = pool[1:]
+        label = req.name.strip() or f"gpu-{'-'.join(p.lower() for p in pool[:3])}"
+        sess = req.session_name.strip() or f"gpu-{secrets.token_hex(3)}"
+        try:
+            job = manager.submit_job(
+                {
+                    "name": label,
+                    "mode": "interactive_vm",
+                    "preset": "interactive-vm",
+                    "hardware": primary,
+                    "fallback_hardware": fallbacks,
+                    "high_mem": req.high_mem,
+                    "auto_stop": False,
+                    "drive_sync": True,
+                    "queue_until_ready": True,
+                    "max_wait_sec": req.max_wait_min * 60,
+                    "queue_poll_sec": 15.0,
+                    "session_name": sess,
+                }
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        _invalidate_colab_cache()
+        return {"ok": True, "job": job}
+
+    @app.post("/api/jobs/{job_id}/host-model", status_code=202)
+    def host_model_on_job(
+        job_id: str,
+        req: HostModelRequest,
+        _op: str = Depends(require_operator),
+    ) -> dict[str, Any]:
+        try:
+            job = manager.host_model_on_job(job_id, req.drive_model, packages=req.packages)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except KernelBusyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, "job": job}
+
+    @app.post("/api/jobs/{job_id}/run", status_code=202)
+    def run_workload_on_job(
+        job_id: str,
+        req: RunOnJobRequest,
+        _op: str = Depends(require_operator),
+    ) -> dict[str, Any]:
+        try:
+            job = manager.run_workload_on_job(job_id, req.model_dump())
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except KernelBusyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except (ValueError, RuntimeError, FileNotFoundError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"ok": True, "job": job}
 
     @app.get("/api/presets")

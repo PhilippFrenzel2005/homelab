@@ -176,6 +176,12 @@ class JobStore:
     def update_job(self, job_id: str, **fields: Any) -> dict[str, Any] | None:
         allowed = {
             "status",
+            "hardware",
+            "name",
+            "mode",
+            "preset",
+            "auto_stop",
+            "drive_sync",
             "colab_url",
             "gpu_detected",
             "drive_path",
@@ -184,8 +190,16 @@ class JobStore:
             "started_at",
             "finished_at",
             "session_name",
+            "config_json",
         }
-        updates = {k: v for k, v in fields.items() if k in allowed}
+        updates: dict[str, Any] = {}
+        for k, v in fields.items():
+            if k == "config" and isinstance(v, dict):
+                updates["config_json"] = json.dumps(v)
+            elif k in ("auto_stop", "drive_sync"):
+                updates[k] = 1 if v else 0
+            elif k in allowed:
+                updates[k] = v
         if not updates:
             return self.get_job(job_id)
         cols = ", ".join(f"{k} = ?" for k in updates)

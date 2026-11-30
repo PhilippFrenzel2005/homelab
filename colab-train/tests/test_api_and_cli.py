@@ -121,6 +121,19 @@ def test_api_auth_gating_browse_sandbox_and_upload(tmp_path: Path) -> None:
     assert tc.get("/v1/models", headers={"Authorization": f"Bearer {api_key}"}).status_code == 401
     assert tc.get("/v1/models", headers={"Authorization": f"Bearer {new_key}"}).status_code == 200
 
+    # GPU-first queue & live-VM action auth gating / validation
+    assert tc.post("/api/gpu/queue", json={"hardware_pool": ["G4", "A100"]}).status_code == 403
+    assert tc.post(f"/api/jobs/{rec['id']}/host-model", json={"drive_model": "Qwen3.8-27B-FP8"}).status_code == 403
+    assert tc.post(f"/api/jobs/{rec['id']}/run", json={"mode": "llm_preset", "preset": "llm-unsloth-qlora"}).status_code == 403
+    # Job in queued state rejects host-model / run with 400 (not ready)
+    r_hm = tc.post(
+        f"/api/jobs/{rec['id']}/host-model",
+        headers={"Remote-User": "philipp"},
+        json={"drive_model": "Qwen3.8-27B-FP8"},
+    )
+    assert r_hm.status_code == 400
+    assert "not ready" in r_hm.json()["detail"].lower()
+
 
 def test_cli_hardware_preset_and_init(tmp_path: Path) -> None:
     runner = CliRunner()

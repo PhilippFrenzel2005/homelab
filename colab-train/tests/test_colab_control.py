@@ -164,3 +164,49 @@ def test_resolve_hf_token_precedence(tmp_path: Path, monkeypatch: pytest.MonkeyP
     monkeypatch.setenv("HF_TOKEN", "hf_from_env")
     assert resolve_hf_token("", token_path=tf) == "hf_from_env"
     assert resolve_hf_token("hf_explicit", token_path=tf) == "hf_explicit"
+
+
+def test_assign_runtime_persistent_gpu_queue_multi_round(tmp_path: Path) -> None:
+    posts: list[str | None] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/tun/m/assignments":
+            return httpx.Response(200, text=_xssi({"assignments": []}))
+        if req.url.path == "/tun/m/assign":
+            acc = req.url.params.get("accelerator")
+            if req.method == "GET":
+                return httpx.Response(200, text=_xssi({"token": "xsrf-q"}))
+            posts.append(acc)
+            # Round 1: G4=503, A100=503; Round 2: G4=200!
+            if len(posts) <= 2:
+                return httpx.Response(503, text="503 Service Unavailable")
+            return httpx.Response(
+                200,
+                text=_xssi(
+                    {
+                        "endpoint": "gpu-g4-s-round2",
+                        "accelerator": "G4",
+                        "variant": 1,
+                        "machineShape": 0,
+                        "runtimeProxyInfo": {"url": "https://g4.example", "token": "gtok2", "tokenExpiresInSeconds": 3600},
+                    }
+                ),
+            )
+        return httpx.Response(404)
+
+    cp = _make_control(handler, tmp_path)
+    cfg = tmp_path / "q.json"
+    logs: list[str] = []
+    assigned = cp.assign_runtime(
+        "gpu-q1",
+        "G4",
+        cfg_path=cfg,
+        fallback_hardware=["A100"],
+        queue_until_ready=True,
+        queue_poll_sec=0.0,
+        max_wait_sec=30.0,
+        on_line=logs.append,
+    )
+    assert assigned.endpoint == "gpu-g4-s-round2"
+    assert posts == ["G4", "A100", "G4"]
+    assert any("Queue round #2" in ln for ln in logs)

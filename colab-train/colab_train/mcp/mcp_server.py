@@ -298,6 +298,79 @@ def build_mcp_train_server(
         return json.dumps(data, indent=2)
 
     @mcp.tool()
+    async def train_queue_gpu(
+        hardware_pool: list[str],
+        high_mem: bool = False,
+        max_wait_min: int = 120,
+        name: str = "",
+        session_name: str = "",
+    ) -> str:
+        """Queue for one or more acceptable Colab GPUs (e.g. ['G4', 'A100', 'H100']) and keep polling until one is allocated."""
+        payload = {
+            "hardware_pool": hardware_pool,
+            "high_mem": high_mem,
+            "max_wait_min": int(max_wait_min),
+            "name": name,
+            "session_name": session_name,
+        }
+        data = await _call_api("POST", "/api/gpu/queue", json_body=payload)
+        return json.dumps(data, indent=2)
+
+    @mcp.tool()
+    async def train_host_model(
+        job_id: str,
+        drive_model: str,
+        packages: list[str] | None = None,
+    ) -> str:
+        """Pull and host a Google Drive AI model on an already-ready Colab GPU VM (unlocks Chat & OpenAI /v1 API)."""
+        jid = quote(job_id.strip(), safe="")
+        payload = {
+            "drive_model": drive_model,
+            "packages": list(packages) if packages is not None else ["transformers", "accelerate"],
+        }
+        data = await _call_api("POST", f"/api/jobs/{jid}/host-model", json_body=payload)
+        return json.dumps(data, indent=2)
+
+    @mcp.tool()
+    async def train_run_on_vm(
+        job_id: str,
+        mode: Literal["llm_preset", "script_repo", "notebook"] = "llm_preset",
+        preset: str = "",
+        preset_params: dict[str, Any] | None = None,
+        script_path: str = "",
+        notebook_path: str = "",
+        sync_dir: str = "",
+        requirements_path: str = "",
+        dataset_path: str = "",
+        drive_model: str = "",
+        packages: list[str] | None = None,
+        script_args: str = "",
+        env: dict[str, str] | None = None,
+        drive_sync: bool = True,
+        auto_stop: bool = False,
+    ) -> str:
+        """Run a training workload (LLM fine-tune preset, script/repo, or notebook) directly on an already-ready Colab GPU VM."""
+        jid = quote(job_id.strip(), safe="")
+        payload = {
+            "mode": mode,
+            "preset": preset,
+            "preset_params": dict(preset_params or {}),
+            "script_path": script_path,
+            "notebook_path": notebook_path,
+            "sync_dir": sync_dir,
+            "requirements_path": requirements_path,
+            "dataset_path": dataset_path,
+            "drive_model": drive_model,
+            "packages": list(packages or []),
+            "script_args": script_args,
+            "env": dict(env or {}),
+            "drive_sync": drive_sync,
+            "auto_stop": auto_stop,
+        }
+        data = await _call_api("POST", f"/api/jobs/{jid}/run", json_body=payload)
+        return json.dumps(data, indent=2)
+
+    @mcp.tool()
     async def train_browse_files(
         root: Literal["workspace", "gdrive"] = "workspace",
         path: str = "",

@@ -309,11 +309,12 @@
       <div class="nav-group-lbl">Training Studio</div>
       <div class="nav-list">
         <button class="nav-btn active" data-view="overview"><span>Overview</span><span class="nav-count" id="nv-jobs">0</span></button>
-        <button class="nav-btn" data-view="launch"><span>+ New Training Job</span><span class="nav-count">4 modes</span></button>
+        <button class="nav-btn" data-view="queue"><span>Queue GPU</span><span class="nav-count" id="nv-queue">pool</span></button>
+        <button class="nav-btn" data-view="inspector" id="nv-inspect-btn"><span>GPU Workspace</span><span class="nav-count" id="nv-cur">—</span></button>
         <button class="nav-btn" data-view="aimodels"><span>AI Models (Drive)</span><span class="nav-count" id="nv-aimodels">0</span></button>
-        <button class="nav-btn" data-view="inspector" id="nv-inspect-btn"><span>Run Inspector</span><span class="nav-count" id="nv-cur">—</span></button>
         <button class="nav-btn" data-view="models"><span>Trained Outputs</span><span class="nav-count" id="nv-drive">0</span></button>
         <button class="nav-btn" data-view="sessions"><span>Live Colab VMs</span><span class="nav-count" id="nv-vms">0</span></button>
+        <button class="nav-btn" data-view="launch"><span>One-Shot Job</span><span class="nav-count">4 modes</span></button>
       </div>
     </div>
 
@@ -340,18 +341,19 @@
       <div class="page-title">
         <select class="sel-in mobile-nav" id="mobile-view-sel" style="width:auto;padding:5px 8px;font-size:12px">
           <option value="overview">Overview</option>
-          <option value="launch">+ New Job</option>
+          <option value="queue">Queue GPU</option>
+          <option value="inspector">GPU Workspace</option>
           <option value="aimodels">AI Models</option>
-          <option value="inspector">Run Inspector</option>
           <option value="models">Trained Outputs</option>
           <option value="sessions">Live Colab VMs</option>
+          <option value="launch">One-Shot Job</option>
         </select>
         <span id="view-heading">Overview</span>
         <span class="sync-meta" id="sync-meta">Syncing Colab budget…</span>
       </div>
       <div class="top-actions">
         <button class="btn" id="btn-refresh" type="button">Sync</button>
-        <button class="btn primary" id="btn-new-top" type="button">+ New Job</button>
+        <button class="btn primary" id="btn-new-top" type="button">+ Queue GPU</button>
       </div>
     </header>
 
@@ -374,16 +376,48 @@
           </div>
         </div>
 
+        <div class="card" id="ov-active-card" style="display:none">
+          <div class="card-head">
+            <span class="sec-title">Active &amp; Queued GPUs</span>
+            <button class="btn primary" id="btn-ov-queue" type="button">+ Queue GPU</button>
+          </div>
+          <div class="card-pad" id="ov-active-list" style="display:flex;flex-direction:column;gap:8px"></div>
+        </div>
+
         <div class="card">
           <div class="card-head">
             <span class="sec-title">Recent Runs</span>
-            <button class="btn" id="btn-ov-launch" type="button">+ New Job</button>
+            <button class="btn" id="btn-ov-launch" type="button">+ Queue GPU</button>
           </div>
           <div style="overflow-x:auto">
             <table>
               <thead><tr><th>Job</th><th>Mode</th><th>Hardware</th><th>Status</th><th>Latest Metric</th><th>Artifacts</th><th>Created</th></tr></thead>
               <tbody id="ov-jobs-body"><tr><td colspan="7" style="color:var(--dim)">No runs yet.</td></tr></tbody>
             </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- GPU QUEUE -->
+      <section class="view-sec" id="view-queue">
+        <div class="card card-pad">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+            <span class="sec-title">Select Acceptable GPUs (Priority Order)</span>
+            <span class="mono" id="queue-pool-summary" style="font-size:11.5px;color:var(--blue)">G4 → A100 → H100</span>
+          </div>
+          <div class="hw-grid" id="queue-hw-grid"></div>
+
+          <div class="form-grid" style="margin-top:12px">
+            <div class="field"><label>Workspace Name</label><input class="in" id="q-name" placeholder="auto"></div>
+            <div class="field"><label>Max Wait (min)</label><input class="in mono-in" id="q-maxwait" type="number" min="1" max="720" value="120"></div>
+            <div class="field" style="justify-content:flex-end">
+              <label class="tog" id="lbl-q-highmem" style="margin-top:20px"><input type="checkbox" id="q-highmem"> High-RAM</label>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <button class="btn primary" id="btn-start-queue" type="button" style="padding:9px 18px;font-size:13.5px">Queue for GPU</button>
+            <button class="btn" id="btn-queue-clear" type="button">Clear</button>
           </div>
         </div>
       </section>
@@ -590,6 +624,117 @@
               <a class="btn" id="in-colab-url" href="#" target="_blank" rel="noopener" style="display:none">Colab UI ↗</a>
               <button class="btn" id="in-interrupt-btn" type="button" style="display:none">Interrupt</button>
               <button class="btn danger" id="in-stop-btn" type="button">Stop VM</button>
+            </div>
+          </div>
+
+          <!-- LIVE GPU WORKSPACE ACTIONS (shown once GPU is ready) -->
+          <div class="card card-pad" id="in-actions-card" style="display:none">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+              <div class="mode-tabs" id="ws-action-tabs" style="margin:0">
+                <button class="mode-tab active" data-ws-tab="host" type="button">Host Model</button>
+                <button class="mode-tab" data-ws-tab="train" type="button">Train</button>
+              </div>
+              <span class="mono" id="ws-gpu-badge" style="font-size:11.5px;color:var(--green)">GPU Ready</span>
+            </div>
+
+            <div id="ws-pane-host">
+              <div class="form-grid" style="margin-bottom:0">
+                <div class="field">
+                  <label>Drive Model</label>
+                  <select class="sel-in mono-in" id="ws-host-model"></select>
+                </div>
+                <div class="field">
+                  <label>Packages</label>
+                  <input class="in mono-in" id="ws-host-pkgs" value="transformers, accelerate">
+                </div>
+                <div class="field" style="justify-content:flex-end">
+                  <button class="btn primary" id="btn-ws-host" type="button" style="margin-top:20px">Load onto GPU</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="ws-pane-train" style="display:none">
+              <div class="form-grid">
+                <div class="field">
+                  <label>Mode</label>
+                  <select class="sel-in" id="ws-train-mode">
+                    <option value="llm_preset">LLM Fine-Tune</option>
+                    <option value="script_repo">Script / Repo</option>
+                    <option value="notebook">Notebook</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Drive Model</label>
+                  <select class="sel-in mono-in" id="ws-train-drive-model"><option value="">None</option></select>
+                </div>
+                <div class="field">
+                  <label>Pip Packages</label>
+                  <input class="in mono-in" id="ws-train-pkgs" placeholder="optional">
+                </div>
+              </div>
+
+              <div id="ws-tr-llm">
+                <div class="form-grid">
+                  <div class="field">
+                    <label>Preset</label>
+                    <select class="sel-in" id="ws-llm-preset">
+                      <option value="llm-unsloth-qlora">Unsloth QLoRA (4-bit)</option>
+                      <option value="llm-trl-sft">TRL SFT + LoRA</option>
+                      <option value="llm-trl-dpo">TRL DPO Alignment</option>
+                      <option value="hf-eval-harness">Evaluation Harness</option>
+                    </select>
+                  </div>
+                  <div class="field"><label>Base Model</label><input class="in mono-in" id="ws-llm-model" value="unsloth/Qwen2.5-7B-Instruct-bnb-4bit"></div>
+                  <div class="field">
+                    <label>Dataset</label>
+                    <div class="in-row">
+                      <input class="in mono-in" id="ws-llm-dataset" value="mlabonne/FineTome-100k">
+                      <button class="btn" type="button" data-browse-root="workspace" data-browse-target="ws-llm-dataset">Browse</button>
+                    </div>
+                  </div>
+                  <div class="field"><label>Max Steps</label><input class="in mono-in" id="ws-llm-steps" type="number" value="120"></div>
+                  <div class="field"><label>Learning Rate</label><input class="in mono-in" id="ws-llm-lr" value="2e-4"></div>
+                  <div class="field"><label>LoRA Rank</label><input class="in mono-in" id="ws-llm-r" type="number" value="16"></div>
+                </div>
+              </div>
+
+              <div id="ws-tr-script" style="display:none">
+                <div class="form-grid">
+                  <div class="field">
+                    <label>Script Path</label>
+                    <div class="in-row">
+                      <input class="in mono-in" id="ws-script-path" placeholder="/root/project/train.py">
+                      <button class="btn" type="button" data-browse-root="workspace" data-browse-target="ws-script-path">Browse</button>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label>Sync Directory</label>
+                    <div class="in-row">
+                      <input class="in mono-in" id="ws-sync-dir" placeholder="/root/project">
+                      <button class="btn" type="button" data-browse-root="workspace" data-browse-target="ws-sync-dir" data-browse-dir="1">Browse</button>
+                    </div>
+                  </div>
+                  <div class="field"><label>Script Args</label><input class="in mono-in" id="ws-script-args" placeholder="--epochs 3"></div>
+                </div>
+              </div>
+
+              <div id="ws-tr-notebook" style="display:none">
+                <div class="form-grid">
+                  <div class="field">
+                    <label>Notebook Path (.ipynb)</label>
+                    <div class="in-row">
+                      <input class="in mono-in" id="ws-nb-path" placeholder="/root/experiment.ipynb">
+                      <button class="btn" type="button" data-browse-root="workspace" data-browse-target="ws-nb-path">Browse</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+                <button class="btn primary" id="btn-ws-train" type="button">Start Training</button>
+                <label class="tog"><input type="checkbox" id="ws-train-drivesync" checked> Sync outputs to Drive</label>
+                <label class="tog"><input type="checkbox" id="ws-train-autostop"> Auto-stop after training</label>
+              </div>
             </div>
           </div>
 
@@ -803,6 +948,7 @@ let S = {
   overview: null,
   jobs: [],
   selectedHw: 'A100',
+  queuePool: ['G4', 'A100', 'H100'],
   mode: 'script_repo',
   activeJobId: null,
   activeJobObj: null,
@@ -833,9 +979,10 @@ function toast(msg) {
 
 const TITLES = {
   overview: 'Overview',
-  launch: 'New Job',
+  queue: 'Queue GPU',
+  launch: 'One-Shot Job',
   aimodels: 'AI Models',
-  inspector: 'Run Inspector',
+  inspector: 'GPU Workspace',
   models: 'Trained Outputs',
   sessions: 'Live VMs',
 };
@@ -852,12 +999,76 @@ function switchView(v, updateHash = true) {
   }
   if (v === 'models') loadDrive(S.drivePath);
   if (v === 'aimodels') loadAiModels();
+  if (v === 'queue') renderQueueGrid();
   if (v === 'inspector' && S.activeJobId) refreshInspector(true);
 }
 document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.addEventListener('click', () => switchView(b.dataset.view)));
 document.getElementById('mobile-view-sel').addEventListener('change', (e) => switchView(e.target.value));
-document.getElementById('btn-new-top').onclick = () => switchView('launch');
-document.getElementById('btn-ov-launch').onclick = () => switchView('launch');
+document.getElementById('btn-new-top').onclick = () => switchView('queue');
+document.getElementById('btn-ov-launch').onclick = () => switchView('queue');
+document.getElementById('btn-ov-queue').onclick = () => switchView('queue');
+
+function renderQueueGrid() {
+  const hwList = S.overview?.hardware || [];
+  const grid = document.getElementById('queue-hw-grid');
+  if (!grid || !hwList.length) return;
+  grid.innerHTML = hwList.map(h => {
+    const idx = S.queuePool.indexOf(h.id);
+    const sel = idx !== -1;
+    const badge = sel ? `<span class="pill ok" style="font-size:10px;padding:1px 6px">#${idx + 1}</span>` : `<span style="font-size:10px;color:var(--dim)">${esc(h.kind.toUpperCase())}</span>`;
+    return `<button type="button" class="hw-opt ${sel ? 'sel' : ''}" data-qhw="${esc(h.id)}">
+      <div class="hw-id"><span>${esc(h.id)}</span>${badge}</div>
+      <div class="hw-meta">${esc(h.label)}</div>
+      <div class="hw-meta">${esc(h.vram)}</div>
+    </button>`;
+  }).join('');
+  const sumEl = document.getElementById('queue-pool-summary');
+  if (sumEl) sumEl.textContent = S.queuePool.length ? S.queuePool.join(' → ') : 'Select at least one target';
+  const hmOk = S.queuePool.some(id => (hwList.find(h => h.id === id) || {}).high_mem_ok);
+  const cb = document.getElementById('q-highmem');
+  const lbl = document.getElementById('lbl-q-highmem');
+  if (cb && lbl) {
+    cb.disabled = !hmOk;
+    if (!hmOk) cb.checked = false;
+    lbl.classList.toggle('disabled', !hmOk);
+  }
+}
+
+function toggleQueueHw(id) {
+  const idx = S.queuePool.indexOf(id);
+  if (idx >= 0) S.queuePool.splice(idx, 1);
+  else S.queuePool.push(id);
+  renderQueueGrid();
+}
+
+document.getElementById('btn-queue-clear').onclick = () => { S.queuePool = []; renderQueueGrid(); };
+document.getElementById('btn-start-queue').onclick = async () => {
+  if (!S.queuePool.length) { toast('Select at least one GPU/runtime'); return; }
+  const btn = document.getElementById('btn-start-queue');
+  btn.disabled = true;
+  try {
+    const hmCb = document.getElementById('q-highmem');
+    const resp = await fetch('/api/gpu/queue', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        hardware_pool: S.queuePool,
+        high_mem: !hmCb.disabled && hmCb.checked,
+        max_wait_min: Number(document.getElementById('q-maxwait').value) || 120,
+        name: document.getElementById('q-name').value.trim(),
+      }),
+    });
+    const d = await resp.json().catch(() => ({}));
+    if (!resp.ok || !d.ok) { toast(d.detail || `Queue failed (HTTP ${resp.status})`); return; }
+    toast(`Queued for ${S.queuePool.join(' / ')}`);
+    await loadAll(false);
+    openInspector(d.job.id);
+  } catch (err) {
+    toast(`Queue error: ${err.message || err}`);
+  } finally {
+    btn.disabled = false;
+  }
+};
 
 function setMode(m) {
   S.mode = m;
@@ -922,15 +1133,17 @@ document.getElementById('btn-copy-cli').onclick = () => {
 };
 
 function populateDriveModelSelect(models) {
-  const dmSel = document.getElementById('f-drive-model');
-  if (!dmSel) return;
-  const curVal = dmSel.value;
-  dmSel.innerHTML = '<option value="">None</option>' +
-    (models || []).map(m => {
-      const sz = m.size_gb != null ? `${m.size_gb} GB` : 'Drive';
-      return `<option value="${esc(m.name)}">${esc(m.name)} (${sz} · ${esc((m.formats||[]).join(', '))})</option>`;
-    }).join('');
-  if (curVal && Array.from(dmSel.options).some(o => o.value === curVal)) dmSel.value = curVal;
+  const opts = (models || []).map(m => {
+    const sz = m.size_gb != null ? `${m.size_gb} GB` : 'Drive';
+    return `<option value="${esc(m.name)}">${esc(m.name)} (${sz} · ${esc((m.formats||[]).join(', '))})</option>`;
+  }).join('');
+  for (const [id, includeNone] of [['f-drive-model', true], ['ws-train-drive-model', true], ['ws-host-model', false]]) {
+    const sel = document.getElementById(id);
+    if (!sel) continue;
+    const curVal = sel.value;
+    sel.innerHTML = (includeNone ? '<option value="">None</option>' : (opts ? '' : '<option value="">No Drive models</option>')) + opts;
+    if (curVal && Array.from(sel.options).some(o => o.value === curVal)) sel.value = curVal;
+  }
 }
 
 function renderOverview() {
@@ -973,6 +1186,34 @@ function renderOverview() {
         <div class="hw-meta">${esc(h.vram)}</div>
       </button>`).join('');
     syncHighMemToggle();
+  }
+  if (hwList.length && !document.getElementById('queue-hw-grid').children.length) {
+    renderQueueGrid();
+  }
+
+  const activeJobs = S.jobs.filter(j => !TERMINAL_STATES.has(j.status));
+  const nvQ = document.getElementById('nv-queue');
+  if (nvQ) nvQ.textContent = activeJobs.length ? `${activeJobs.length} live` : 'pool';
+  const actCard = document.getElementById('ov-active-card');
+  const actList = document.getElementById('ov-active-list');
+  if (actCard && actList) {
+    actCard.style.display = activeJobs.length ? 'block' : 'none';
+    actList.innerHTML = activeJobs.map(j => {
+      const pool = j.config?.fallback_hardware?.length ? `${j.hardware} → ${j.config.fallback_hardware.join(' → ')}` : j.hardware;
+      const hwText = j.gpu_detected || pool;
+      const dm = j.config?.drive_model ? ` · Model: ${j.config.drive_model}` : '';
+      return `<div class="clickable" data-open-job="${esc(j.id)}" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:rgba(255,255,255,0.02)">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <strong>${esc(j.name)}</strong>
+            <span class="pill ${esc(j.status)}">${esc(j.status)}</span>
+            <span class="mono" style="font-size:12px;color:var(--blue)">${esc(hwText)}</span>
+          </div>
+          <div class="mono" style="font-size:11px;color:var(--dim);margin-top:3px">${esc(j.id)}${esc(dm)} · ${relTime(j.created_at)}</div>
+        </div>
+        <span class="btn primary" style="padding:5px 11px;font-size:12px">Open Workspace →</span>
+      </div>`;
+    }).join('');
   }
 
   document.getElementById('ov-presets').innerHTML = (ov.presets || []).map(p => `
@@ -1485,11 +1726,22 @@ async function refreshInspector(metaOnly = false) {
 
   const isTerminal = TERMINAL_STATES.has(j.status);
   const canExec = ACTIVE_EXEC_STATES.has(j.status);
-  document.getElementById('in-stop-btn').disabled = isTerminal;
+  const stopBtn = document.getElementById('in-stop-btn');
+  stopBtn.disabled = isTerminal;
+  stopBtn.textContent = j.status === 'queued' ? 'Cancel Queue' : 'Stop VM';
   document.getElementById('in-interrupt-btn').style.display = canExec ? 'inline-flex' : 'none';
   document.getElementById('btn-sample-gpu').disabled = !canExec;
   document.getElementById('in-exec-code').disabled = !canExec || S.execBusy;
   document.getElementById('in-exec-btn').disabled = !canExec || S.execBusy;
+
+  const actCard = document.getElementById('in-actions-card');
+  if (actCard) {
+    const isReady = j.status === 'ready';
+    actCard.style.display = isReady ? 'block' : 'none';
+    if (isReady) {
+      document.getElementById('ws-gpu-badge').textContent = j.gpu_detected || j.hardware || 'Ready';
+    }
+  }
 
   if (isTerminal && S.inspTimer) {
     clearInterval(S.inspTimer);
@@ -1572,6 +1824,95 @@ document.getElementById('in-stop-btn').onclick = async () => {
     await loadAll(true);
   } finally {
     btn.disabled = S.activeJobObj ? TERMINAL_STATES.has(S.activeJobObj.status) : false;
+  }
+};
+
+document.querySelectorAll('#ws-action-tabs .mode-tab').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const tab = btn.dataset.wsTab;
+    document.querySelectorAll('#ws-action-tabs .mode-tab').forEach(b => b.classList.toggle('active', b.dataset.wsTab === tab));
+    document.getElementById('ws-pane-host').style.display = tab === 'host' ? 'block' : 'none';
+    document.getElementById('ws-pane-train').style.display = tab === 'train' ? 'block' : 'none';
+  });
+});
+
+document.getElementById('ws-train-mode').addEventListener('change', (e) => {
+  const m = e.target.value;
+  document.getElementById('ws-tr-llm').style.display = m === 'llm_preset' ? 'block' : 'none';
+  document.getElementById('ws-tr-script').style.display = m === 'script_repo' ? 'block' : 'none';
+  document.getElementById('ws-tr-notebook').style.display = m === 'notebook' ? 'block' : 'none';
+});
+
+document.getElementById('btn-ws-host').onclick = async () => {
+  if (!S.activeJobId) return;
+  const dm = document.getElementById('ws-host-model').value;
+  if (!dm) { toast('Select a Drive model first'); return; }
+  const pkgs = (document.getElementById('ws-host-pkgs').value || '').split(',').map(s => s.trim()).filter(Boolean);
+  const btn = document.getElementById('btn-ws-host');
+  btn.disabled = true;
+  try {
+    const r = await fetch(`/api/jobs/${encodeURIComponent(S.activeJobId)}/host-model`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ drive_model: dm, packages: pkgs }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) { toast(d.detail || `Host failed (HTTP ${r.status})`); return; }
+    toast(`Loading ${dm} onto live GPU…`);
+    await refreshInspector(true);
+    if (!S.sse) connectLogSse(S.activeJobId, S.inspSeq);
+  } catch (err) {
+    toast(`Host error: ${err.message || err}`);
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+document.getElementById('btn-ws-train').onclick = async () => {
+  if (!S.activeJobId) return;
+  const mode = document.getElementById('ws-train-mode').value;
+  const dm = document.getElementById('ws-train-drive-model').value || '';
+  const pkgs = (document.getElementById('ws-train-pkgs').value || '').split(',').map(s => s.trim()).filter(Boolean);
+  const body = {
+    mode,
+    drive_model: dm,
+    packages: pkgs,
+    drive_sync: document.getElementById('ws-train-drivesync').checked,
+    auto_stop: document.getElementById('ws-train-autostop').checked,
+  };
+  if (mode === 'llm_preset') {
+    body.preset = document.getElementById('ws-llm-preset').value;
+    body.preset_params = {
+      base_model: dm ? `/content/models/${dm}` : document.getElementById('ws-llm-model').value.trim(),
+      dataset: document.getElementById('ws-llm-dataset').value.trim(),
+      max_steps: Number(document.getElementById('ws-llm-steps').value) || 120,
+      learning_rate: Number(document.getElementById('ws-llm-lr').value) || 2e-4,
+      lora_r: Number(document.getElementById('ws-llm-r').value) || 16,
+    };
+  } else if (mode === 'script_repo') {
+    body.script_path = document.getElementById('ws-script-path').value.trim();
+    body.sync_dir = document.getElementById('ws-sync-dir').value.trim();
+    body.script_args = document.getElementById('ws-script-args').value.trim();
+  } else {
+    body.notebook_path = document.getElementById('ws-nb-path').value.trim();
+  }
+  const btn = document.getElementById('btn-ws-train');
+  btn.disabled = true;
+  try {
+    const r = await fetch(`/api/jobs/${encodeURIComponent(S.activeJobId)}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) { toast(d.detail || `Train start failed (HTTP ${r.status})`); return; }
+    toast(`Training started on live GPU`);
+    await refreshInspector(true);
+    if (!S.sse) connectLogSse(S.activeJobId, S.inspSeq);
+  } catch (err) {
+    toast(`Train error: ${err.message || err}`);
+  } finally {
+    btn.disabled = false;
   }
 };
 
@@ -1835,6 +2176,27 @@ async function loadAiModels(force = false) {
 }
 
 async function loadModelInColab(modelName, btn) {
+  const readyJob = S.jobs.find(j => j.status === 'ready');
+  if (readyJob) {
+    if (btn) btn.disabled = true;
+    toast(`Loading ${modelName} onto active ${readyJob.gpu_detected || readyJob.hardware}…`);
+    try {
+      const resp = await fetch(`/api/jobs/${encodeURIComponent(readyJob.id)}/host-model`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ drive_model: modelName }),
+      });
+      const d = await resp.json().catch(() => ({}));
+      if (!resp.ok || !d.ok) { toast(d.detail || `Load failed (HTTP ${resp.status})`); return; }
+      await loadAll(false);
+      openInspector(readyJob.id);
+    } catch (err) {
+      toast(`Load error: ${err.message || err}`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+    return;
+  }
   const hw = document.getElementById('ai-load-hw').value || 'A100';
   const autoFallback = document.getElementById('ai-load-fallback')?.checked !== false;
   if (btn) btn.disabled = true;
@@ -1974,6 +2336,9 @@ document.getElementById('browse-overlay').addEventListener('click', (e) => {
 
 // Delegated click handlers (eliminates inline JS quote/backslash escaping bugs)
 document.addEventListener('click', (e) => {
+  const qhwBtn = e.target.closest('[data-qhw]');
+  if (qhwBtn) { toggleQueueHw(qhwBtn.dataset.qhw); return; }
+
   const hwBtn = e.target.closest('[data-hw]');
   if (hwBtn) { selectHw(hwBtn.dataset.hw); return; }
 
@@ -2017,9 +2382,10 @@ function renderPal() {
     ...(S.overview?.ai_models || []).map(m => ({ g: 'AI Models (Drive)', t: `Load ${m.name}`, s: m.size_gb != null ? `${m.size_gb} GB` : 'Drive', run: () => { switchView('aimodels'); } })),
     ...(S.overview?.presets || []).map(p => ({ g: 'Launch Preset', t: p.name, s: p.default_hardware, run: () => applyPreset(p.id) })),
     { g: 'Navigate', t: 'Overview & Compute Budget', s: 'view', run: () => switchView('overview') },
-    { g: 'Navigate', t: 'New Training Job', s: 'view', run: () => switchView('launch') },
+    { g: 'Navigate', t: 'Queue GPU', s: 'view', run: () => switchView('queue') },
+    { g: 'Navigate', t: 'GPU Workspace', s: 'view', run: () => switchView('inspector') },
     { g: 'Navigate', t: 'AI Models Library (My Drive/AI-Models)', s: 'view', run: () => switchView('aimodels') },
-    { g: 'Navigate', t: 'Run Inspector', s: 'view', run: () => switchView('inspector') },
+    { g: 'Navigate', t: 'One-Shot Job', s: 'view', run: () => switchView('launch') },
     { g: 'Navigate', t: 'Trained Outputs (/srv/gdrive/models)', s: 'view', run: () => switchView('models') },
     { g: 'Navigate', t: 'Live Colab VMs', s: 'view', run: () => switchView('sessions') },
     { g: 'Links', t: 'Open soc.frenzel.lol', s: 'SOC Command Center', run: () => window.open('https://soc.frenzel.lol/', '_blank', 'noopener') },
