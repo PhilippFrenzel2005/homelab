@@ -24,11 +24,13 @@ from typing import Any
 
 ENV_PATH = Path("/srv/soc/.env")
 GRR_BASE_URL = os.environ.get("SOC_GRR_API_URL", "http://127.0.0.1:8899").rstrip("/")
-RANGECTL_BIN = "/root/homelab-soc/.venv/bin/rangectl"
-PURPLE_BIN = "/root/homelab-soc/.venv/bin/soc-purple"
+GRR_PUBLIC_URL = os.environ.get("SOC_GRR_PUBLIC_URL", "https://velo.frenzel.lol").rstrip("/")
+RANGECTL_BIN = "/root/homelab/home-soc/.venv/bin/rangectl"
+PURPLE_BIN = "/root/homelab/home-soc/.venv/bin/soc-purple"
 PURPLE_RUNS_JSONL = Path("/srv/soc/data/purple-runs.jsonl")
-SIGMA_DIR = Path("/root/homelab-soc/detections/sigma")
+SIGMA_DIR = Path("/root/homelab/home-soc/rules/sigma")
 GDRIVE_HUNT_DIR = Path("/srv/gdrive/hunt-reports")
+COLAB_TRAIN_TOKEN_PATH = Path("/etc/colab-train/token")
 
 ALLOWED_PURPLE_CAMPAIGNS: dict[str, dict[str, str]] = {
     "quick_smoke": {
@@ -314,12 +316,22 @@ def _check_n8n(env: dict[str, str]) -> dict[str, Any]:
 
 
 def _check_grr() -> dict[str, Any]:
-    out: dict[str, Any] = {"ok": False, "clients_count": 0, "engine": "grr"}
+    out: dict[str, Any] = {
+        "ok": False,
+        "clients_count": 0,
+        "online_count": 0,
+        "engine": "grr",
+        "ui_url": f"{GRR_PUBLIC_URL}/",
+    }
     code, body = _http_get(f"{GRR_BASE_URL}/api/v2/clients?query=.", timeout=2.5)
     if code == 200:
         out["ok"] = True
-        data = _strip_grr_xssi(body)
-        out["clients_count"] = len(data.get("items") or [])
+        items = _strip_grr_xssi(body).get("items") or []
+        now_us = int(time.time() * 1_000_000)
+        out["clients_count"] = len(items)
+        out["online_count"] = sum(
+            1 for item in items if int(item.get("lastSeenAt") or 0) and (now_us - int(item.get("lastSeenAt") or 0)) < 600_000_000
+        )
         return out
     code_root, _ = _http_get(f"{GRR_BASE_URL}/", timeout=2.5)
     out["ok"] = code_root in (200, 302, 307, 401)
@@ -401,8 +413,25 @@ def _check_cape() -> dict[str, Any]:
 
 
 def _check_colab_train() -> dict[str, Any]:
+    out: dict[str, Any] = {"ok": False, "active_jobs": 0, "queued_jobs": 0, "active_hardware": []}
     code, _ = _http_get("http://127.0.0.1:8467/healthz", timeout=2.0)
-    return {"ok": code == 200}
+    if code != 200:
+        return out
+    out["ok"] = True
+    try:
+        tok = COLAB_TRAIN_TOKEN_PATH.read_text(encoding="utf-8").strip() if COLAB_TRAIN_TOKEN_PATH.is_file() else ""
+        if tok:
+            jc, jb = _http_get("http://127.0.0.1:8467/api/jobs?limit=10", timeout=2.0, headers={"X-Ctrain-Token": tok})
+            if jc == 200:
+                jobs = json.loads(jb).get("jobs") or []
+                active = [j for j in jobs if j.get("status") in ("ready", "running", "provisioning", "syncing", "installing")]
+                queued = [j for j in jobs if j.get("status") == "queued"]
+                out["active_jobs"] = len(active)
+                out["queued_jobs"] = len(queued)
+                out["active_hardware"] = [str(j.get("hardware") or "") for j in active if j.get("hardware")]
+    except (OSError, ValueError, TypeError):
+        pass
+    return out
 
 
 def _check_vectr() -> dict[str, Any]:
@@ -1037,7 +1066,7 @@ def _fetch_grr_clients_and_flows() -> dict[str, dict[str, Any]]:
                     "state": str(f.get("state") or "UNKNOWN"),
                     "started_at": _us_to_iso(f.get("startedAt")),
                     "last_active_at": _us_to_iso(f.get("lastActiveAt")),
-                    "ui_url": f"https://velo.frenzel.lol/v2/clients/{cid}/flows/{fid}",
+                    "ui_url": f"{GRR_PUBLIC_URL}/v2/clients/{cid}/flows/{fid}",
                 }
             )
         return flows
@@ -1058,7 +1087,7 @@ def _fetch_grr_clients_and_flows() -> dict[str, dict[str, Any]]:
                 "release": str(os_info.get("release") or ""),
                 "last_seen": _us_to_iso(last_seen_us),
                 "online": online,
-                "ui_url": f"https://velo.frenzel.lol/v2/clients/{cid}",
+                "ui_url": f"{GRR_PUBLIC_URL}/v2/clients/{cid}",
                 "recent_flows": flow_futures[cid].result() if cid in flow_futures else [],
             }
     return by_short
@@ -1336,7 +1365,7 @@ def start_grr_triage_flow(client_id: str, flow_name: str) -> tuple[int, dict[str
         "flow_name": str(flow.get("name") or fname),
         "state": str(flow.get("state") or "RUNNING"),
         "started_at": _us_to_iso(flow.get("startedAt")),
-        "ui_url": f"https://velo.frenzel.lol/v2/clients/{cid}/flows/{fid}",
+        "ui_url": f"{GRR_PUBLIC_URL}/v2/clients/{cid}/flows/{fid}",
     }
 
 
@@ -1407,7 +1436,7 @@ def fetch_grr_flow_results(client_id: str, flow_id: str, count: int = 40) -> tup
         "total_count": int(res_data.get("totalCount") or len(rows)),
         "returned": len(rows),
         "results": rows,
-        "ui_url": f"https://velo.frenzel.lol/v2/clients/{cid}/flows/{fid}",
+        "ui_url": f"{GRR_PUBLIC_URL}/v2/clients/{cid}/flows/{fid}",
     }
 
 
