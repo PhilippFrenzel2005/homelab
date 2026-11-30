@@ -76,12 +76,17 @@ def test_nocobase_bootstrap_defaults_to_deepseek_v4_1_flash() -> None:
 
 def test_soc_widgets_render_live_pipeline_and_radar_html() -> None:
     widgets = _load_module("soc_widgets", ROOT / "portal" / "soc_widgets.py")
+    ops_html = widgets.render_ops_desk_html()
     pipe_html = widgets.render_pipeline_widget_html()
     radar_html = widgets.render_radar_widget_html()
     cases_html = widgets.render_cases_widget_html()
     alerts_html = widgets.render_alerts_widget_html()
     iocs_html = widgets.render_iocs_widget_html()
     playbooks_html = widgets.render_playbooks_widget_html()
+    assert "/soc-portal-api/soc-workbench/ops-desk" in ops_html
+    assert "Tier-1 · AI Analyst" in ops_html
+    assert "Tier-2 · Escalations" in ops_html
+    assert "escalate_to_t2" in ops_html
     assert "/soc-portal-api/soc-workbench/live" in pipe_html
     assert "/soc-portal-api/actions/simulate-t1-alert" in pipe_html
     assert "deepseek-v4.1-flash" in pipe_html

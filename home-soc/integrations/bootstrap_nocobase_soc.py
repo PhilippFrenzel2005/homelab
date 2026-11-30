@@ -2014,43 +2014,7 @@ def _ensure_pages(client: NocoBaseClient, *, rebuild: bool = False) -> None:
                 (
                     "SOC Command",
                     [
-                        _make_iframe_block("/soc-widgets/pipeline", height="335px"),
-                        _make_table_block(
-                            client,
-                            "soc_response_actions",
-                            "Pending Tier-2 Containment Approvals",
-                            ["action_type", "tier", "status", "target_host", "requested_by", "result_summary", "createdAt"],
-                            drawer_fields=[
-                                "action_type",
-                                "tier",
-                                "status",
-                                "target_host",
-                                "target_value",
-                                "requested_by",
-                                "approved_by",
-                                "reason",
-                                "result_summary",
-                                "grr_flow_url",
-                                "n8n_execution_url",
-                                "requested_at",
-                                "executed_at",
-                            ],
-                            filter_params={"status": {"$eq": "pending_approval"}},
-                            row_actions=approval_row_actions,
-                            allow_create=False,
-                            page_size=10,
-                        ),
-                        _make_table_block(
-                            client,
-                            "soc_cases",
-                            "Escalated & Active SOC Cases",
-                            ["case_key", "priority", "escalated", "status", "ai_verdict", "ai_confidence", "host_name", "alert_count", "title", "last_seen_at"],
-                            filter_params={"status": {"$ne": "closed"}},
-                            sort=["-escalated", "-last_seen_at", "-id"],
-                            custom_drawer=_make_case_investigation_drawer(client),
-                            row_actions=case_row_actions,
-                            page_size=20,
-                        ),
+                        _make_iframe_block("/soc-widgets/ops-desk", height="840px"),
                     ],
                 )
             ],
@@ -2074,7 +2038,6 @@ def _ensure_pages(client: NocoBaseClient, *, rebuild: bool = False) -> None:
                 (
                     "Kanban Board",
                     [
-                        _make_iframe_block("/soc-widgets/cases", height="135px"),
                         _make_kanban_block(client),
                     ],
                 ),
@@ -2102,7 +2065,6 @@ def _ensure_pages(client: NocoBaseClient, *, rebuild: bool = False) -> None:
                 (
                     "Open Alerts",
                     [
-                        _make_iframe_block("/soc-widgets/alerts", height="375px"),
                         _make_table_block(
                             client,
                             "soc_alerts",

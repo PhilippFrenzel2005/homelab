@@ -1556,6 +1556,20 @@ try {
     result = { ok: true, action_type: actRec.action_type, action_id: actionId, status: 'rejected', message: `Rejected pending action #${actionId}` };
   }
 
+  // ---- 9. Analyst Override: Promote / Reopen Case to Tier-2 Pending ----
+  else if (actionType === 'escalate_to_t2') {
+    if (!caseId) throw new Error('case_id is required for escalate_to_t2');
+    const reason = cleanStr(body.reason) || `Manually escalated to Tier-2 by ${requestedBy}`;
+    await ncbReq('POST', `soc_cases:update?filterByTk=${caseId}`, {
+      status: 'investigating',
+      escalated: true,
+      closed_at: null,
+      escalation_reason: reason,
+    });
+    await addCaseNote('analyst', `**${requestedBy}** escalated Case #${caseId} to Tier-2 Pending: ${reason}`);
+    result = { ok: true, action_type: 'escalate_to_t2', case_id: caseId, message: `Case #${caseId} escalated to Tier-2 Pending` };
+  }
+
   else {
     throw new Error(`Unsupported adaptive response action_type: '${actionType}'`);
   }
@@ -2016,8 +2030,11 @@ const verdict = allowedVerdicts.has(String(parsed.verdict || '').toLowerCase())
   ? String(parsed.verdict).toLowerCase()
   : 'needs_investigation';
 const confidence = Math.max(0, Math.min(100, Math.round(Number(parsed.confidence || 50))));
-const escalate = Boolean(parsed.escalate) || verdict === 'true_positive';
-const escalationReason = String(parsed.escalation_reason || '').slice(0, 1500);
+// Policy: escalate ONLY confirmed true_positive; auto-close ALL benign_test / false_positive; keep needs_investigation in T1 review
+const isBenign = (verdict === 'benign_test' || verdict === 'false_positive');
+const escalate = (verdict === 'true_positive');
+const t1Summary = String(parsed.t1_summary || parsed.escalation_reason || '').slice(0, 1500);
+const toolsUsed = Array.isArray(parsed.tools_used) ? parsed.tools_used.map(String).slice(0, 8) : ['elastic_security', 'elastic_defend_edr', 'opencti', 'internet_intel'];
 const triageMd = String(parsed.triage_markdown || rawOut).slice(0, 12000);
 const remediationMd = String(parsed.remediation_markdown || '').slice(0, 6000);
 
@@ -2027,14 +2044,20 @@ const mergeCsv = (a, b) => {
 };
 
 let nextStatus = ctx.case_status || 'new';
-if (nextStatus !== 'containment' && nextStatus !== 'closed') {
-  nextStatus = escalate ? 'investigating' : 'triage';
+let closedAt = null;
+if (isBenign) {
+  nextStatus = 'closed';
+  closedAt = nowIso;
+} else if (escalate) {
+  if (nextStatus !== 'containment') nextStatus = 'investigating';
+} else {
+  if (nextStatus !== 'containment' && nextStatus !== 'closed') nextStatus = 'triage';
 }
 
-await ncbReq('POST', `soc_cases:update?filterByTk=${ctx.case_id}`, {
+const casePatch = {
   status: nextStatus,
   escalated: escalate,
-  escalation_reason: escalationReason,
+  escalation_reason: t1Summary,
   ai_verdict: verdict,
   ai_confidence: confidence,
   ai_last_triaged_at: nowIso,
@@ -2042,12 +2065,17 @@ await ncbReq('POST', `soc_cases:update?filterByTk=${ctx.case_id}`, {
   remediation: remediationMd,
   mitre_tactics: mergeCsv(ctx.existing_tactics, parsed.mitre_tactics),
   mitre_techniques: mergeCsv(ctx.existing_techniques, parsed.mitre_techniques),
-});
+};
+if (closedAt) casePatch.closed_at = closedAt;
+
+await ncbReq('POST', `soc_cases:update?filterByTk=${ctx.case_id}`, casePatch);
 
 // Add chronological T1 investigation note
+const actionBadge = escalate ? 'ESCALATED TO TIER-2' : (isBenign ? 'AUTO-CLOSED BY TIER-1' : 'HELD IN TIER-1 REVIEW');
 const noteBody = [
-  `### Tier-1 AI Triage Verdict: \`${verdict}\` (${confidence}% confidence)${escalate ? ' — **ESCALATED TO TIER-2**' : ''}`,
-  escalationReason ? `> **Escalation Reason:** ${escalationReason}` : '',
+  `### Tier-1 AI Verdict: \`${verdict}\` (${confidence}%) — **${actionBadge}**`,
+  t1Summary ? `> **TL;DR:** ${t1Summary}` : '',
+  toolsUsed.length ? `**Tools Checked:** ${toolsUsed.map(t => '`' + t + '`').join(' · ')}` : '',
   '',
   triageMd,
 ].filter(Boolean).join('\n');
@@ -2072,7 +2100,7 @@ if (escalate && recT2.length > 0) {
   for (const item of recT2.slice(0, 3)) {
     const rawType = typeof item === 'string' ? item : String(item.action_type || '');
     const atype = ['range_airgap', 'range_nat'].includes(rawType) ? rawType : 'range_airgap';
-    const reason = typeof item === 'object' && item.reason ? String(item.reason) : escalationReason || 'Recommended by Tier-1 AI Agent';
+    const reason = typeof item === 'object' && item.reason ? String(item.reason) : t1Summary || 'Recommended by Tier-1 AI Agent';
     if (existingTypes.has(atype)) continue;
     existingTypes.add(atype);
     const created = await ncbReq('POST', 'soc_response_actions:create', {
@@ -2081,7 +2109,7 @@ if (escalate && recT2.length > 0) {
       status: 'pending_approval',
       target_host: ctx.host_name || 'cyber-range',
       requested_by: 'Tier-1 AI Agent (DeepSeek V4.1 Flash)',
-      result_summary: `T1 Proposal (Pending Analyst Approval): ${reason}`,
+      result_summary: `T1 Proposal (Pending Approval): ${reason}`,
       result_json: { proposed_by: 't1_ai_agent', verdict, confidence, reason },
       case_id: ctx.case_id,
     });
@@ -2096,8 +2124,8 @@ if (ctx.run_id) {
     status: 'success',
     finished_at: new Date().toISOString(),
     duration_ms: Date.now() - ctx.started_ms,
-    summary: `Case ${ctx.case_key}: verdict=${verdict} (${confidence}%), escalated=${escalate}, queued_t2=${queuedActions.length}`,
-    payload_json: { verdict, confidence, escalated: escalate, queued_tier2_actions: queuedActions },
+    summary: `${ctx.case_key} (${ctx.host_name}): ${verdict} (${confidence}%) -> ${actionBadge}`,
+    payload_json: { verdict, confidence, escalated: escalate, auto_closed: isBenign, t1_summary: t1Summary, tools_used: toolsUsed, queued_tier2_actions: queuedActions },
     case_id: ctx.case_id,
   });
 }
@@ -2110,38 +2138,42 @@ return [{
     verdict,
     confidence,
     escalated: escalate,
-    escalation_reason: escalationReason,
+    auto_closed: isBenign,
+    t1_summary: t1Summary,
+    escalation_reason: t1Summary,
     queued_tier2_actions: queuedActions,
   },
 }];
 """.strip()
 
     system_prompt = (
-        "You are the Autonomous Tier-1 SOC Triage & Escalation Agent for Philipp's Homelab SOC, powered by DeepSeek V4.1 Flash.\n"
+        "You are the Autonomous Tier-1 SOC Triage & Escalation Agent for Philipp's Homelab SOC (DeepSeek V4.1 Flash).\n"
         "Homelab Topology:\n"
-        "- daybreak (192.168.178.129): Kibana/Elastic Security, GRR Rapid Response (grr.frenzel.lol), NocoBase, n8n, OpenCTI, BloodHound, Caldera, VECTR.\n"
+        "- daybreak (192.168.178.129): Elastic/Kibana, GRR Rapid Response (grr.frenzel.lol), NocoBase, n8n, OpenCTI, BloodHound, Caldera, VECTR.\n"
         "- eclipse (192.168.178.130): Elasticsearch, ClickHouse OCSF, Suricata IDS, Arkime PCAP, CAPEv2, Guacamole.\n"
-        "- Cyber Range (10.66.66.0/24 on br-soc-range): win-dc01 (.10 Windows AD DC corp.soc.lab), win-ws01 (.11 Windows Workstation), lin-srv01 (.12 Ubuntu + Tetragon), purple-01 (.50 Ubuntu Purple-Team box).\n\n"
+        "- Cyber Range (10.66.66.0/24 on br-soc-range): win-dc01 (.10 AD DC corp.soc.lab), win-ws01 (.11 Workstation), lin-srv01 (.12 Ubuntu + Tetragon), purple-01 (.50 Red/Purple box).\n\n"
         "You MUST use your live tools before deciding a verdict:\n"
         "- `elastic_security_query`: query Elasticsearch logs-* for surrounding host/IP/user activity.\n"
-        "- `elastic_defend_edr_query`: query Elastic Defend EDR endpoint events (process trees, parent/child commands, binaries, hashes, files, sockets).\n"
-        "- `opencti_ioc_lookup`: query self-hosted OpenCTI for observables, indicators, and MITRE attack patterns.\n"
-        "- `internet_threat_lookup`: research CVEs (NVD), public IOCs (ThreatFox), LOLBins, and MITRE ATT&CK techniques on the internet.\n\n"
-        "Escalation Policy:\n"
-        "- Set `escalate: true` for ANY `true_positive` OR `needs_investigation` involving credential abuse (Kerberoasting/DCSync/LSASS), suspicious PowerShell/encoded commands, lateral movement, malware/YARA hits, C2 traffic, or unverified High/Critical Elastic Defend detections.\n"
-        "- Set `escalate: false` ONLY when Elastic + EDR evidence clearly confirms a `false_positive` or expected `benign_test`.\n"
-        "- If a confirmed or high-confidence active threat poses lateral-movement/exfiltration risk on the Cyber Range, include `{ \"action_type\": \"range_airgap\", \"reason\": \"...\" }` in `recommended_tier2_actions` (this queues an approval-gated proposal for Philipp; you NEVER isolate unilaterally).\n\n"
+        "- `elastic_defend_edr_query`: query Elastic Defend EDR endpoint events (process trees, commands, hashes, files, sockets).\n"
+        "- `opencti_ioc_lookup`: query self-hosted OpenCTI for observables, indicators, and MITRE patterns.\n"
+        "- `internet_threat_lookup`: research CVEs (NVD), ThreatFox IOCs, LOLBins, and MITRE techniques.\n\n"
+        "Classification & Escalation Policy (STRICT):\n"
+        "- Classify real adversary / red-team attack techniques on the Cyber Range (credential dumping / LSASS, Kerberoasting, DCSync, secret file read + egress, reverse shells, C2 beaconing, SSH brute force + sudo escalation, YARA malware hits, lateral movement) as `true_positive` with `escalate: true` — even when executed inside the Cyber Range or from purple-01, because Philipp runs live adversary exercises and expects Tier-2 escalation!\n"
+        "- Classify ONLY routine OS/service/admin noise OR alerts explicitly tagged `[BENIGN]` as `false_positive` or `benign_test` (`escalate: false` — these will be AUTO-CLOSED immediately by Tier-1).\n"
+        "- Use `needs_investigation` ONLY when telemetry is genuinely ambiguous and neither confirms an attack nor confirms benign noise.\n"
+        "- For `true_positive` threats posing lateral-movement or exfiltration risk, include `{ \"action_type\": \"range_airgap\", \"reason\": \"...\" }` in `recommended_tier2_actions` (queues an approval-gated proposal for Philipp; never executes automatically).\n\n"
         "OUTPUT FORMAT (STRICT JSON ONLY — NO PROSE OUTSIDE JSON):\n"
         "{\n"
         '  "verdict": "true_positive" | "needs_investigation" | "benign_test" | "false_positive",\n'
         '  "confidence": 0-100,\n'
         '  "escalate": true | false,\n'
-        '  "escalation_reason": "Concise 1-2 sentence justification for Tier-2 Sentinel + Philipp",\n'
+        '  "t1_summary": "Crisp 1-sentence TL;DR of what you checked and why you reached this verdict (max 180 chars)",\n'
+        '  "escalation_reason": "Same concise 1-sentence justification",\n'
+        '  "tools_used": ["elastic_security_query", "elastic_defend_edr_query", "opencti_ioc_lookup", "internet_threat_lookup"],\n'
         '  "mitre_tactics": "Comma-separated MITRE tactics",\n'
         '  "mitre_techniques": "Comma-separated MITRE technique IDs (e.g. T1059.001, T1558.003)",\n'
-        '  "triage_markdown": "## Evidence Summary\\n- **Elastic Security:** ...\\n- **Elastic Defend EDR:** ...\\n- **OpenCTI & Internet Intel:** ...\\n## Assessment\\n...",\n'
-        '  "remediation_markdown": "## Recommended Next Steps\\n1. ...\\n2. ...",\n'
-        '  "recommended_tier1_actions": ["grr_processes", "grr_netstat", "opencti_enrich"],\n'
+        '  "triage_markdown": "## Evidence\\n- **Elastic:** ...\\n- **Defend EDR:** ...\\n- **OpenCTI / Web:** ...\\n## Verdict\\n...",\n'
+        '  "remediation_markdown": "## Next Steps\\n1. ...\\n2. ...",\n'
         '  "recommended_tier2_actions": [{"action_type": "range_airgap", "reason": "..."}]\n'
         "}"
     )

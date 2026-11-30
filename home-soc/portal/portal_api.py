@@ -38,6 +38,7 @@ def _load_soc_widgets():
 
 
 _SOC_WIDGETS = _load_soc_widgets()
+render_ops_desk_html = _SOC_WIDGETS.render_ops_desk_html
 render_pipeline_widget_html = _SOC_WIDGETS.render_pipeline_widget_html
 render_radar_widget_html = _SOC_WIDGETS.render_radar_widget_html
 render_cases_widget_html = _SOC_WIDGETS.render_cases_widget_html
@@ -1846,6 +1847,18 @@ def simulate_t1_alert(scenario: str) -> tuple[int, dict[str, Any]]:
             "mitre_techniques": ["T1110.001", "T1548.003"],
             "raw_alert": {"source": {"ip": "10.66.66.50"}, "destination": {"ip": "10.66.66.12"}, "event": {"module": "system"}},
         },
+        "benign_noise": {
+            "alert_id": f"sim-benign-{ts}",
+            "severity": "high",
+            "host_name": "win-dc01",
+            "rule_name": "[BENIGN] Routine Domain Machine Account Ticket Renewal",
+            "summary": "[BENIGN] Routine WIN-DC01$ Machine Account Kerberos Renewal",
+            "description": "[BENIGN] Scheduled routine machine-account service ticket renewal from ::1 on win-dc01 with zero suspicious processes or external connections.",
+            "risk_score": 70,
+            "mitre_tactics": ["Credential Access"],
+            "mitre_techniques": ["T1558"],
+            "raw_alert": {"source": {"ip": "127.0.0.1"}, "destination": {"ip": "10.66.66.10"}, "event": {"module": "windows"}},
+        },
     }
     payload = catalog.get(scen, catalog["kerberoast"])
     req = urllib.request.Request(
@@ -1859,6 +1872,8 @@ def simulate_t1_alert(scenario: str) -> tuple[int, dict[str, Any]]:
             data = json.loads(resp.read().decode("utf-8"))
         with _WORKBENCH_CACHE_LOCK:
             _WORKBENCH_CACHE["ts"] = 0.0
+        with _OPS_DESK_LOCK:
+            _OPS_DESK_CACHE["ts"] = 0.0
         return 200, data
     except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
         return 502, {"ok": False, "error": f"Failed to trigger n8n intake webhook: {exc}"}
@@ -1970,6 +1985,210 @@ def lookup_ioc_live(term: str) -> tuple[int, dict[str, Any]]:
     return 200, out
 
 
+_OPS_DESK_LOCK = threading.Lock()
+_OPS_DESK_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
+OPS_DESK_TTL_SEC = 2.5
+
+
+def _parse_iso_age_sec(ts_str: str | None) -> int:
+    if not ts_str:
+        return 0
+    try:
+        dt = datetime.fromisoformat(str(ts_str).replace("Z", "+00:00"))
+        return max(0, int((datetime.now(UTC) - dt).total_seconds()))
+    except ValueError:
+        return 0
+
+
+def _fetch_ops_desk() -> dict[str, Any]:
+    env = _load_env()
+    ncb_key = env.get("NOCOBASE_API_KEY", "")
+    n8n_key = env.get("N8N_API_KEY", "")
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        f_ops = pool.submit(get_cached_ops, force=False)
+        f_cases = pool.submit(_ncb_get, ncb_key, "soc_cases:list?pageSize=120&sort[]=-id")
+        f_actions = pool.submit(_ncb_get, ncb_key, "soc_response_actions:list?pageSize=80&sort[]=-id")
+        f_runs = pool.submit(_ncb_get, ncb_key, "soc_automation_runs:list?pageSize=120&sort[]=-id")
+        f_execs = pool.submit(_n8n_get, n8n_key, "executions?status=running&limit=20")
+
+        ops = f_ops.result()
+        cases_rows = (f_cases.result().get("data") or [])
+        actions_rows = (f_actions.result().get("data") or [])
+        runs_rows = (f_runs.result().get("data") or [])
+        running_execs = (f_execs.result().get("data") or [])
+
+    cases_by_id = {c.get("id"): c for c in cases_rows if c.get("id") is not None}
+
+    # Map latest Workflow 07 (T1 AI) run metadata per case_id
+    t1_run_by_case: dict[Any, dict[str, Any]] = {}
+    t1_working: list[dict[str, Any]] = []
+    seen_working_cases: set[Any] = set()
+    for r in runs_rows:
+        wf = str(r.get("workflow_name") or "")
+        if not wf.startswith("07"):
+            continue
+        cid = r.get("case_id")
+        st = str(r.get("status") or "").lower()
+        if st == "running":
+            age = _parse_iso_age_sec(r.get("started_at") or r.get("createdAt"))
+            # Ignore stale orphaned runs older than 10 minutes
+            if age < 600:
+                c = cases_by_id.get(cid) or {}
+                if cid is not None:
+                    seen_working_cases.add(cid)
+                t1_working.append(
+                    {
+                        "run_id": r.get("id"),
+                        "case_id": cid,
+                        "case_key": c.get("case_key") or f"#{cid}",
+                        "host_name": c.get("host_name") or "",
+                        "title": c.get("title") or r.get("summary") or "Triaging case…",
+                        "priority": c.get("priority") or "high",
+                        "started_at": r.get("started_at") or r.get("createdAt"),
+                        "elapsed_sec": age,
+                        "n8n_url": r.get("n8n_url") or "",
+                    }
+                )
+        elif cid is not None and cid not in t1_run_by_case:
+            pj = r.get("payload_json") if isinstance(r.get("payload_json"), dict) else {}
+            t1_run_by_case[cid] = {
+                "duration_ms": r.get("duration_ms") or 0,
+                "n8n_url": r.get("n8n_url") or "",
+                "tools_used": pj.get("tools_used") or [],
+                "t1_summary": pj.get("t1_summary") or "",
+                "finished_at": r.get("finished_at") or r.get("updatedAt") or "",
+            }
+
+    # Also detect brand-new pending cases waiting for T1 to finish
+    for c in cases_rows:
+        cid = c.get("id")
+        if (
+            cid not in seen_working_cases
+            and c.get("status") == "new"
+            and (not c.get("ai_verdict") or c.get("ai_verdict") == "pending")
+            and _parse_iso_age_sec(c.get("opened_at") or c.get("createdAt")) < 300
+        ):
+            t1_working.append(
+                {
+                    "run_id": None,
+                    "case_id": cid,
+                    "case_key": c.get("case_key") or f"#{cid}",
+                    "host_name": c.get("host_name") or "",
+                    "title": c.get("title") or "",
+                    "priority": c.get("priority") or "high",
+                    "started_at": c.get("opened_at") or c.get("createdAt"),
+                    "elapsed_sec": _parse_iso_age_sec(c.get("opened_at") or c.get("createdAt")),
+                    "n8n_url": "",
+                }
+            )
+
+    def _serialize_case(c: dict[str, Any]) -> dict[str, Any]:
+        cid = c.get("id")
+        rm = t1_run_by_case.get(cid) or {}
+        t1_sum = rm.get("t1_summary") or c.get("escalation_reason") or c.get("summary") or ""
+        return {
+            "id": cid,
+            "case_key": c.get("case_key") or f"SOC-{cid}",
+            "title": c.get("title") or "",
+            "host_name": c.get("host_name") or "",
+            "grr_client_id": c.get("grr_client_id") or "",
+            "priority": str(c.get("priority") or "medium").lower(),
+            "status": str(c.get("status") or "new").lower(),
+            "alert_count": int(c.get("alert_count") or 1),
+            "escalated": bool(c.get("escalated")),
+            "ai_verdict": str(c.get("ai_verdict") or "pending").lower(),
+            "ai_confidence": int(c.get("ai_confidence") or 0),
+            "t1_summary": str(t1_sum).strip(),
+            "ai_triage_notes": str(c.get("ai_triage_notes") or ""),
+            "remediation": str(c.get("remediation") or ""),
+            "mitre_techniques": str(c.get("mitre_techniques") or ""),
+            "kibana_url": str(c.get("kibana_url") or ""),
+            "ai_last_triaged_at": c.get("ai_last_triaged_at") or c.get("updatedAt") or "",
+            "duration_ms": int(rm.get("duration_ms") or 0),
+            "n8n_url": rm.get("n8n_url") or "",
+            "tools_used": rm.get("tools_used") or [],
+        }
+
+    t1_review: list[dict[str, Any]] = []
+    t1_done: list[dict[str, Any]] = []
+    t2_pending_cases: list[dict[str, Any]] = []
+
+    prio_rank = {"critical": 4, "high": 3, "medium": 2, "low": 1}
+    for c in cases_rows:
+        item = _serialize_case(c)
+        if item["escalated"] and item["status"] != "closed":
+            t2_pending_cases.append(item)
+        if item["ai_verdict"] == "needs_investigation" and not item["escalated"] and item["status"] != "closed":
+            t1_review.append(item)
+        if item["ai_verdict"] != "pending":
+            t1_done.append(item)
+
+    t2_pending_cases.sort(key=lambda x: (-prio_rank.get(x["priority"], 0), -(x["id"] or 0)))
+
+    t2_approvals: list[dict[str, Any]] = []
+    t2_activity: list[dict[str, Any]] = []
+    for a in actions_rows:
+        cid = a.get("case_id")
+        c = cases_by_id.get(cid) or {}
+        entry = {
+            "id": a.get("id"),
+            "case_id": cid,
+            "case_key": c.get("case_key") or (f"#{cid}" if cid else ""),
+            "action_type": a.get("action_type") or "",
+            "tier": a.get("tier") or "",
+            "status": str(a.get("status") or "").lower(),
+            "target_host": a.get("target_host") or c.get("host_name") or "",
+            "requested_by": a.get("requested_by") or "",
+            "approved_by": a.get("approved_by") or "",
+            "result_summary": a.get("result_summary") or "",
+            "grr_flow_url": a.get("grr_flow_url") or "",
+            "executed_at": a.get("executed_at") or a.get("updatedAt") or a.get("createdAt") or "",
+        }
+        if entry["status"] == "pending_approval":
+            t2_approvals.append(entry)
+        else:
+            t2_activity.append(entry)
+
+    endpoints = ops.get("endpoints") or []
+    grr_online = sum(1 for ep in endpoints if isinstance(ep.get("grr"), dict) and ep["grr"].get("online"))
+    auto_closed_cnt = sum(1 for x in t1_done if x["status"] == "closed" and x["ai_verdict"] in ("benign_test", "false_positive"))
+
+    return {
+        "timestamp": datetime.now(UTC).isoformat(),
+        "stats": {
+            "t1_working": len(t1_working),
+            "t1_done": len(t1_done),
+            "t1_auto_closed": auto_closed_cnt,
+            "t2_pending": len(t2_pending_cases),
+            "t2_approvals": len(t2_approvals),
+            "t2_running": sum(1 for a in t2_activity if a["status"] == "running"),
+            "grr_online": grr_online,
+            "grr_total": len(endpoints) or 4,
+            "range_mode": ops.get("range_mode") or "nat",
+            "n8n_running": len(running_execs),
+        },
+        "t1_working": t1_working,
+        "t1_review": t1_review[:10],
+        "t1_done": t1_done[:20],
+        "t2_approvals": t2_approvals[:10],
+        "t2_pending_cases": t2_pending_cases[:15],
+        "t2_activity": t2_activity[:18],
+    }
+
+
+def get_cached_ops_desk(*, force: bool = False) -> dict[str, Any]:
+    now = time.monotonic()
+    with _OPS_DESK_LOCK:
+        if not force and _OPS_DESK_CACHE["data"] is not None and (now - _OPS_DESK_CACHE["ts"]) < OPS_DESK_TTL_SEC:
+            return _OPS_DESK_CACHE["data"]
+    data = _fetch_ops_desk()
+    with _OPS_DESK_LOCK:
+        _OPS_DESK_CACHE["ts"] = time.monotonic()
+        _OPS_DESK_CACHE["data"] = data
+    return data
+
+
 def proxy_n8n_webhook(webhook_path: str, body: dict[str, Any], timeout: float = 35.0) -> tuple[int, dict[str, Any]]:
     req = urllib.request.Request(
         f"http://127.0.0.1:5678/webhook/{webhook_path.lstrip('/')}",
@@ -1983,6 +2202,8 @@ def proxy_n8n_webhook(webhook_path: str, body: dict[str, Any], timeout: float = 
             data = json.loads(raw) if raw else {"ok": True}
         with _WORKBENCH_CACHE_LOCK:
             _WORKBENCH_CACHE["ts"] = 0.0
+        with _OPS_DESK_LOCK:
+            _OPS_DESK_CACHE["ts"] = 0.0
         return 200, data if isinstance(data, dict) else {"ok": True, "data": data}
     except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
         return 502, {"ok": False, "error": str(exc)}
@@ -2048,6 +2269,14 @@ class PortalHandler(BaseHTTPRequestHandler):
 
         if path == "/api/soc-workbench/live":
             self._send_json(200, get_cached_workbench_live(force=force))
+            return
+
+        if path == "/api/soc-workbench/ops-desk":
+            self._send_json(200, get_cached_ops_desk(force=force))
+            return
+
+        if path == "/soc-widgets/ops-desk":
+            self._send_html(200, render_ops_desk_html())
             return
 
         if path == "/soc-widgets/pipeline":

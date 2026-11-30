@@ -979,3 +979,551 @@ setInterval(() => load(false), 8000);
 </body>
 </html>
 """
+
+
+def render_ops_desk_html() -> str:
+    return rf"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Tier-1 | Tier-2 Live Ops Desk</title>
+<style>
+{_SHARED_CSS}
+html, body {{ height: 100%; }}
+.desk-wrap {{
+  padding: 10px 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 100vh;
+}}
+.topbar {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 7px 12px;
+}}
+.cols {{
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}}
+@media (max-width: 980px) {{ .cols {{ grid-template-columns: 1fr; }} }}
+.lane {{
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 700px;
+}}
+.lane.t1 {{ border-top: 2px solid var(--violet); }}
+.lane.t2 {{ border-top: 2px solid var(--emerald); }}
+.lane-hdr {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}}
+.lane-name {{
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #f8fafc;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}}
+.sec-lbl {{
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 2px;
+}}
+.stack {{ display: flex; flex-direction: column; gap: 6px; }}
+
+/* Working Now live pulse card */
+.work-card {{
+  background: rgba(6, 182, 212, 0.09);
+  border: 1px solid rgba(34, 211, 238, 0.48);
+  border-radius: 8px;
+  padding: 9px 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}}
+.spin {{
+  width: 11px; height: 11px; border-radius: 50%;
+  border: 2px solid rgba(34,211,238,0.25); border-top-color: var(--cyan);
+  animation: sp 0.8s linear infinite; flex-shrink: 0;
+}}
+@keyframes sp {{ to {{ transform: rotate(360deg); }} }}
+
+/* Pending approval callout */
+.app-card {{
+  background: rgba(244, 63, 94, 0.08);
+  border: 1px solid rgba(251, 113, 133, 0.55);
+  border-radius: 8px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}}
+
+/* Minimalist expandable item card */
+.item {{
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-left: 2.5px solid var(--border);
+  border-radius: 8px;
+  transition: border-color 0.15s;
+}}
+.item:hover {{ border-color: rgba(148,163,184,0.28); }}
+.item.tp {{ border-left-color: var(--rose); }}
+.item.ni {{ border-left-color: var(--amber); }}
+.item.ben {{ border-left-color: var(--emerald); }}
+.item.act-running {{ border-left-color: var(--cyan); background: rgba(6,182,212,0.06); }}
+.item.act-completed {{ border-left-color: var(--emerald); }}
+.item.act-failed {{ border-left-color: var(--rose); }}
+
+.item-head {{
+  padding: 8px 10px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}}
+.item-top {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}}
+.item-key {{
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #f8fafc;
+}}
+.item-host {{
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--blue);
+}}
+.item-sum {{
+  font-size: 11.5px;
+  color: #cbd5e1;
+  line-height: 1.4;
+}}
+.item-actions {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 0 10px 8px;
+}}
+.item-body {{
+  display: none;
+  padding: 9px 10px 10px;
+  border-top: 1px solid var(--border);
+  background: #0c101a;
+  border-radius: 0 0 8px 8px;
+  flex-direction: column;
+  gap: 8px;
+}}
+.item.open .item-body {{ display: flex; }}
+.md-box {{
+  font-size: 11.5px;
+  color: #cbd5e1;
+  white-space: pre-wrap;
+  line-height: 1.5;
+  max-height: 240px;
+  overflow-y: auto;
+  font-family: var(--font);
+}}
+.empty {{
+  font-size: 11.5px;
+  color: var(--muted);
+  padding: 10px 4px;
+}}
+</style>
+</head>
+<body>
+<div class="desk-wrap">
+  <!-- Slim Top Telemetry & Simulator Bar -->
+  <div class="topbar">
+    <div class="row">
+      <span class="pill violet" id="st-t1w">T1 Working: 0</span>
+      <span class="pill green" id="st-t1c">T1 Closed: 0</span>
+      <span class="pill rose" id="st-t2p">T2 Pending: 0</span>
+      <span class="pill amber" id="st-t2a">Approvals: 0</span>
+      <span class="pill cyan" id="st-grr">GRR —</span>
+      <span class="pill green" id="st-rng">NAT</span>
+    </div>
+    <div class="row">
+      <select class="sel" id="sim-scen">
+        <option value="lsass_c2">Sim: LSASS + C2 (win-ws01)</option>
+        <option value="kerberoast">Sim: Kerberoast (win-dc01)</option>
+        <option value="ssh_brute">Sim: SSH + Sudo (lin-srv01)</option>
+        <option value="benign_noise">Sim: [BENIGN] Noise (win-dc01)</option>
+      </select>
+      <button class="btn primary" id="b-sim" onclick="runSim()">Simulate</button>
+      <button class="btn xs" onclick="load(true)">Refresh</button>
+      <span style="color:var(--border);">|</span>
+      <a href="https://grr.frenzel.lol/" target="_blank">GRR</a>
+      <a href="https://elastic.frenzel.lol/app/security/alerts" target="_blank">Elastic</a>
+      <a href="https://n8n.frenzel.lol/" target="_blank">n8n</a>
+      <a href="https://cti.frenzel.lol/" target="_blank">OpenCTI</a>
+    </div>
+  </div>
+
+  <!-- 2-Column Live Tier-1 | Tier-2 Operations Desk -->
+  <div class="cols">
+    <!-- LEFT: TIER-1 AUTONOMOUS AI ANALYST -->
+    <div class="lane t1">
+      <div class="lane-hdr">
+        <div class="lane-name"><span class="dot violet pulse" id="t1-dot"></span>Tier-1 · AI Analyst</div>
+        <div class="row">
+          <span class="pill violet">deepseek-v4.1-flash</span>
+          <span class="pill" id="t1-state">Idle</span>
+        </div>
+      </div>
+
+      <!-- Working Now -->
+      <div id="t1-working-wrap" style="display:none;">
+        <div class="sec-lbl"><span>Working Now</span><span class="pill cyan" id="t1-w-cnt">0</span></div>
+        <div class="stack" id="t1-working" style="margin-top:5px;"></div>
+      </div>
+
+      <!-- Needs Review (ambiguous) -->
+      <div id="t1-review-wrap" style="display:none;">
+        <div class="sec-lbl"><span>Needs Review</span><span class="pill amber" id="t1-r-cnt">0</span></div>
+        <div class="stack" id="t1-review" style="margin-top:5px;"></div>
+      </div>
+
+      <!-- Completed T1 Decisions -->
+      <div>
+        <div class="sec-lbl"><span>What T1 Did</span><span id="t1-d-cnt" style="font-family:var(--mono);">0</span></div>
+        <div class="stack" id="t1-done" style="margin-top:6px;">
+          <div class="empty">Waiting for alerts…</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT: TIER-2 ESCALATIONS, APPROVALS & RESPONSE -->
+    <div class="lane t2">
+      <div class="lane-hdr">
+        <div class="lane-name"><span class="dot green" id="t2-dot"></span>Tier-2 · Escalations &amp; Response</div>
+        <div class="row">
+          <span class="pill green" id="t2-app-pill">0 approvals</span>
+          <span class="pill" id="t2-sync">LIVE</span>
+        </div>
+      </div>
+
+      <!-- Pending Approvals (only expands when > 0) -->
+      <div id="t2-app-wrap" style="display:none;">
+        <div class="sec-lbl"><span style="color:#fda4af;">Pending Approval</span></div>
+        <div class="stack" id="t2-approvals" style="margin-top:5px;"></div>
+      </div>
+
+      <!-- T2 Pending Escalated Cases -->
+      <div>
+        <div class="sec-lbl"><span>Pending Cases</span><span id="t2-p-cnt" style="font-family:var(--mono);">0</span></div>
+        <div class="stack" id="t2-pending" style="margin-top:6px;">
+          <div class="empty">No escalations pending.</div>
+        </div>
+      </div>
+
+      <!-- T2 Doing / Done -->
+      <div style="margin-top:4px;">
+        <div class="sec-lbl"><span>Doing &amp; Done</span><span id="t2-act-cnt" style="font-family:var(--mono);">0</span></div>
+        <div class="stack" id="t2-activity" style="margin-top:6px;">
+          <div class="empty">No Tier-2 actions executed yet.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const expanded = new Set();
+let tt = null;
+
+function esc(s) {{
+  return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}}
+function toast(m, err=false) {{
+  const t = $('toast'); t.innerHTML = m; t.className = 'toast show' + (err ? ' err' : '');
+  clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 5000);
+}}
+function toggle(uid) {{
+  if (expanded.has(uid)) expanded.delete(uid); else expanded.add(uid);
+  const el = document.getElementById('card-' + uid);
+  if (el) el.classList.toggle('open', expanded.has(uid));
+}}
+function fmtDur(ms) {{
+  if (!ms) return '';
+  return ms >= 1000 ? `${{(ms / 1000).toFixed(1)}}s` : `${{ms}}ms`;
+}}
+function fmtAgo(iso) {{
+  if (!iso) return '';
+  const s = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (s < 60) return `${{s}}s ago`;
+  if (s < 3600) return `${{Math.floor(s/60)}}m ago`;
+  return `${{Math.floor(s/3600)}}h ago`;
+}}
+
+async function act(payload, btn, okMsg) {{
+  if (btn) btn.disabled = true;
+  try {{
+    const r = await fetch('/soc-portal-api/actions/adaptive-proxy', {{
+      method:'POST', headers:{{'Content-Type':'application/json'}}, body: JSON.stringify(payload),
+    }});
+    const d = await r.json();
+    if (!r.ok || d.ok === false) throw new Error(d.error || ('HTTP ' + r.status));
+    toast(okMsg || d.message || 'Done');
+    setTimeout(() => load(true), 700);
+  }} catch (e) {{ toast(e.message, true); }}
+  finally {{ if (btn) btn.disabled = false; }}
+}}
+
+async function runSim() {{
+  const b = $('b-sim'); b.disabled = true;
+  try {{
+    const r = await fetch('/soc-portal-api/actions/simulate-t1-alert', {{
+      method:'POST', headers:{{'Content-Type':'application/json'}},
+      body: JSON.stringify({{ scenario: $('sim-scen').value }}),
+    }});
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || 'Failed');
+    toast(`Queued <b>${{esc(d.case_key)}}</b> — watch T1 Working Now`);
+    load(true);
+  }} catch (e) {{ toast(e.message, true); }}
+  finally {{ b.disabled = false; }}
+}}
+
+function renderT1Card(c, prefix) {{
+  const uid = prefix + '-' + c.id;
+  const isOpen = expanded.has(uid);
+  const v = c.ai_verdict || 'pending';
+  const cls = v === 'true_positive' ? 'tp' : (v === 'needs_investigation' ? 'ni' : 'ben');
+  const vPill = v === 'true_positive' ? 'rose' : (v === 'needs_investigation' ? 'amber' : 'green');
+  const vLbl = v === 'true_positive' ? 'TRUE POS' : (v === 'needs_investigation' ? 'REVIEW' : (v === 'false_positive' ? 'FALSE POS' : 'BENIGN'));
+  const outcome = c.escalated ? `<span class="pill rose">→ T2</span>` : (c.status === 'closed' ? `<span class="pill green">Auto-Closed</span>` : `<span class="pill amber">T1 Queue</span>`);
+  const tools = (c.tools_used && c.tools_used.length) ? c.tools_used : ['Elastic', 'Defend EDR', 'OpenCTI', 'Web'];
+  const dur = fmtDur(c.duration_ms);
+  const ago = fmtAgo(c.ai_last_triaged_at);
+  return `
+    <div class="item ${{cls}} ${{isOpen ? 'open' : ''}}" id="card-${{uid}}">
+      <div class="item-head" onclick="toggle('${{uid}}')">
+        <div class="item-top">
+          <div class="row">
+            <span class="pill ${{vPill}}">${{vLbl}} ${{c.ai_confidence}}%</span>
+            <span class="item-key">${{esc(c.case_key)}}</span>
+            <span class="item-host">${{esc(c.host_name)}}</span>
+            ${{c.alert_count > 1 ? `<span class="pill">${{c.alert_count}}x</span>` : ''}}
+            ${{outcome}}
+          </div>
+          <span style="font-family:var(--mono);font-size:10.5px;color:var(--muted);">${{dur ? dur + ' · ' : ''}}${{ago}}</span>
+        </div>
+        <div class="item-sum">${{esc(c.t1_summary || c.title)}}</div>
+      </div>
+      <div class="item-actions">
+        <div class="row">
+          ${{!c.escalated ? `<button class="btn xs primary" onclick='act({{action_type:"escalate_to_t2",case_id:${{c.id}},reason:"Promoted from T1 to T2 by analyst"}},this,"Escalated ${{esc(c.case_key)}} → Tier-2")'>→ Escalate T2</button>` : ''}}
+          <button class="btn xs" onclick='act({{action_type:"ai_triage",case_id:${{c.id}},host_name:${{JSON.stringify(c.host_name)}}}},this,"Re-running T1 triage on ${{esc(c.case_key)}}")'>Re-Triage</button>
+          ${{c.status !== 'closed' ? `<button class="btn xs" onclick='act({{action_type:"elastic_close",case_id:${{c.id}},host_name:${{JSON.stringify(c.host_name)}}}},this,"Closed ${{esc(c.case_key)}}")'>Close</button>` : ''}}
+        </div>
+        <span style="font-size:10.5px;color:var(--muted);cursor:pointer;" onclick="toggle('${{uid}}')">${{isOpen ? 'Hide ▲' : 'Evidence ▼'}}</span>
+      </div>
+      <div class="item-body">
+        <div class="row">
+          ${{tools.map(t => `<span class="pill cyan">✓ ${{esc(t.replace(/_query|_lookup/g,''))}}</span>`).join('')}}
+          ${{c.mitre_techniques ? `<span class="pill violet">${{esc(c.mitre_techniques)}}</span>` : ''}}
+          ${{c.kibana_url ? `<a class="btn xs" href="${{esc(c.kibana_url)}}" target="_blank">Kibana ↗</a>` : ''}}
+          ${{c.n8n_url ? `<a class="btn xs" href="${{esc(c.n8n_url)}}" target="_blank">n8n ↗</a>` : ''}}
+        </div>
+        <div class="md-box">${{esc(c.ai_triage_notes || 'No detailed notes recorded.')}}</div>
+        ${{c.remediation ? `<div class="md-box" style="border-top:1px solid var(--border);padding-top:6px;color:#a7f3d0;">${{esc(c.remediation)}}</div>` : ''}}
+      </div>
+    </div>`;
+}}
+
+function renderT2Case(c) {{
+  const uid = 't2-' + c.id;
+  const isOpen = expanded.has(uid);
+  const pCls = c.priority === 'critical' ? 'rose' : (c.priority === 'high' ? 'amber' : 'cyan');
+  const grrUrl = c.grr_client_id ? `https://grr.frenzel.lol/v2/clients/${{c.grr_client_id}}` : 'https://grr.frenzel.lol/';
+  return `
+    <div class="item tp ${{isOpen ? 'open' : ''}}" id="card-${{uid}}">
+      <div class="item-head" onclick="toggle('${{uid}}')">
+        <div class="item-top">
+          <div class="row">
+            <span class="pill ${{pCls}}">${{esc(c.priority.toUpperCase())}}</span>
+            <span class="item-key">${{esc(c.case_key)}}</span>
+            <span class="item-host">${{esc(c.host_name)}}</span>
+            <span class="pill">${{c.alert_count}} alert${{c.alert_count===1?'':'s'}}</span>
+          </div>
+          <span style="font-family:var(--mono);font-size:10.5px;color:var(--muted);">${{fmtAgo(c.ai_last_triaged_at)}}</span>
+        </div>
+        <div class="item-sum">${{esc(c.t1_summary || c.title)}}</div>
+      </div>
+      <div class="item-actions">
+        <div class="row">
+          <button class="btn xs primary" onclick='act({{action_type:"grr_processes",case_id:${{c.id}},host_name:${{JSON.stringify(c.host_name)}},grr_client_id:${{JSON.stringify(c.grr_client_id)}}}},this,"GRR ListProcesses launched on ${{esc(c.host_name)}}")'>GRR Proc</button>
+          <button class="btn xs" onclick='act({{action_type:"grr_netstat",case_id:${{c.id}},host_name:${{JSON.stringify(c.host_name)}},grr_client_id:${{JSON.stringify(c.grr_client_id)}}}},this,"GRR Netstat launched on ${{esc(c.host_name)}}")'>Netstat</button>
+          <button class="btn xs" onclick='act({{action_type:"opencti_enrich",case_id:${{c.id}},host_name:${{JSON.stringify(c.host_name)}}}},this,"OpenCTI enriched ${{esc(c.case_key)}}")'>OpenCTI</button>
+          <button class="btn xs danger" onclick='act({{action_type:"request_range_airgap",case_id:${{c.id}},host_name:${{JSON.stringify(c.host_name)}},reason:"Analyst requested containment for ${{esc(c.case_key)}}"}},this,"Queued Tier-2 Airgap approval")'>Airgap</button>
+          <button class="btn xs emerald" onclick='act({{action_type:"elastic_close",case_id:${{c.id}},host_name:${{JSON.stringify(c.host_name)}}}},this,"Closed ${{esc(c.case_key)}} & synced Kibana")'>Close</button>
+        </div>
+        <span style="font-size:10.5px;color:var(--muted);cursor:pointer;" onclick="toggle('${{uid}}')">${{isOpen ? 'Hide ▲' : 'Details ▼'}}</span>
+      </div>
+      <div class="item-body">
+        <div class="row">
+          ${{c.grr_client_id ? `<span class="pill green">${{esc(c.grr_client_id)}}</span>` : ''}}
+          ${{c.mitre_techniques ? `<span class="pill violet">${{esc(c.mitre_techniques)}}</span>` : ''}}
+          <a class="btn xs" href="${{esc(grrUrl)}}" target="_blank">GRR ↗</a>
+          ${{c.kibana_url ? `<a class="btn xs" href="${{esc(c.kibana_url)}}" target="_blank">Kibana ↗</a>` : ''}}
+        </div>
+        <div class="md-box">${{esc(c.ai_triage_notes || c.title)}}</div>
+        ${{c.remediation ? `<div class="md-box" style="border-top:1px solid var(--border);padding-top:6px;color:#a7f3d0;">${{esc(c.remediation)}}</div>` : ''}}
+      </div>
+    </div>`;
+}}
+
+function renderData(d) {{
+  const s = d.stats || {{}};
+  $('st-t1w').textContent = `T1 Working: ${{s.t1_working || 0}}`;
+  $('st-t1w').className = 'pill ' + ((s.t1_working || 0) > 0 ? 'cyan' : 'violet');
+  $('st-t1c').textContent = `T1 Auto-Closed: ${{s.t1_auto_closed || 0}}`;
+  $('st-t2p').textContent = `T2 Pending: ${{s.t2_pending || 0}}`;
+  $('st-t2p').className = 'pill ' + ((s.t2_pending || 0) > 0 ? 'rose' : 'green');
+  $('st-t2a').textContent = `Approvals: ${{s.t2_approvals || 0}}`;
+  $('st-t2a').className = 'pill ' + ((s.t2_approvals || 0) > 0 ? 'rose' : 'green');
+  $('st-grr').textContent = `GRR ${{s.grr_online || 0}}/${{s.grr_total || 4}}`;
+  const rm = String(s.range_mode || 'nat').toUpperCase();
+  $('st-rng').textContent = rm;
+  $('st-rng').className = 'pill ' + (rm === 'AIRGAP' ? 'rose' : 'green');
+
+  // T1 Working Now
+  const w = d.t1_working || [];
+  $('t1-working-wrap').style.display = w.length ? 'block' : 'none';
+  $('t1-w-cnt').textContent = String(w.length);
+  $('t1-state').textContent = w.length ? `Working (${{w.length}})` : 'Idle';
+  $('t1-state').className = 'pill ' + (w.length ? 'cyan' : '');
+  $('t1-working').innerHTML = w.map(x => `
+    <div class="work-card">
+      <div class="row" style="min-width:0;flex:1;">
+        <span class="spin"></span>
+        <div style="min-width:0;">
+          <div><span class="item-key">${{esc(x.case_key)}}</span> <span class="item-host">${{esc(x.host_name)}}</span></div>
+          <div style="font-size:11px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:360px;">${{esc(x.title)}}</div>
+        </div>
+      </div>
+      <div class="row">
+        <span class="pill cyan">${{x.elapsed_sec || 0}}s</span>
+        ${{x.n8n_url ? `<a class="btn xs" href="${{esc(x.n8n_url)}}" target="_blank">n8n ↗</a>` : ''}}
+      </div>
+    </div>`).join('');
+
+  // T1 Needs Review
+  const rev = d.t1_review || [];
+  $('t1-review-wrap').style.display = rev.length ? 'block' : 'none';
+  $('t1-r-cnt').textContent = String(rev.length);
+  $('t1-review').innerHTML = rev.map(c => renderT1Card(c, 'rev')).join('');
+
+  // T1 Completed
+  const done = d.t1_done || [];
+  $('t1-d-cnt').textContent = String(done.length);
+  $('t1-done').innerHTML = done.length ? done.map(c => renderT1Card(c, 'done')).join('') : '<div class="empty">No triaged cases yet.</div>';
+
+  // T2 Approvals
+  const apps = d.t2_approvals || [];
+  $('t2-app-wrap').style.display = apps.length ? 'block' : 'none';
+  $('t2-app-pill').textContent = `${{apps.length}} approval${{apps.length === 1 ? '' : 's'}}`;
+  $('t2-app-pill').className = 'pill ' + (apps.length ? 'rose' : 'green');
+  $('t2-dot').className = apps.length || (s.t2_pending || 0) > 0 ? 'dot rose pulse' : 'dot green';
+  $('t2-approvals').innerHTML = apps.map(a => `
+    <div class="app-card">
+      <div class="item-top">
+        <div class="row">
+          <span class="pill rose">${{esc(a.action_type)}}</span>
+          ${{a.case_key ? `<span class="item-key">${{esc(a.case_key)}}</span>` : ''}}
+          <span class="item-host">${{esc(a.target_host)}}</span>
+        </div>
+        <span style="font-size:10.5px;color:var(--muted);">${{esc(a.requested_by)}}</span>
+      </div>
+      <div class="item-sum">${{esc(a.result_summary)}}</div>
+      <div class="row">
+        <button class="btn xs danger" onclick='if(confirm("Approve and execute ${{esc(a.action_type)}} now?")) act({{action_type:"approve_response_action",action_id:${{a.id}}}},this,"Approved & executed ${{esc(a.action_type)}}")'>Approve &amp; Execute</button>
+        <button class="btn xs" onclick='act({{action_type:"reject_response_action",action_id:${{a.id}}}},this,"Rejected #${{a.id}}")'>Reject</button>
+      </div>
+    </div>`).join('');
+
+  // T2 Pending Escalated Cases
+  const t2c = d.t2_pending_cases || [];
+  $('t2-p-cnt').textContent = String(t2c.length);
+  $('t2-pending').innerHTML = t2c.length ? t2c.map(renderT2Case).join('') : '<div class="empty">Queue clear — no confirmed true positives waiting for Tier-2.</div>';
+
+  // T2 Activity (Doing / Done)
+  const acts = d.t2_activity || [];
+  $('t2-act-cnt').textContent = String(acts.length);
+  $('t2-activity').innerHTML = acts.length ? acts.map(a => {{
+    const sp = a.status === 'running' ? 'cyan' : (a.status === 'completed' ? 'green' : (a.status === 'failed' ? 'rose' : ''));
+    return `
+      <div class="item act-${{esc(a.status)}}">
+        <div class="item-head" style="cursor:default;">
+          <div class="item-top">
+            <div class="row">
+              <span class="pill ${{sp}}">${{esc(a.status.toUpperCase())}}</span>
+              <span class="item-key">${{esc(a.action_type)}}</span>
+              ${{a.case_key ? `<span class="pill">${{esc(a.case_key)}}</span>` : ''}}
+              <span class="item-host">${{esc(a.target_host)}}</span>
+            </div>
+            <div class="row">
+              ${{a.grr_flow_url ? `<a class="btn xs" href="${{esc(a.grr_flow_url)}}" target="_blank">GRR Flow ↗</a>` : ''}}
+              <span style="font-family:var(--mono);font-size:10.5px;color:var(--muted);">${{fmtAgo(a.executed_at)}}</span>
+            </div>
+          </div>
+          <div class="item-sum" style="color:var(--sub);">${{esc(a.result_summary)}}</div>
+        </div>
+      </div>`;
+  }}).join('') : '<div class="empty">No Tier-2 actions executed yet.</div>';
+
+  $('t2-sync').textContent = new Date().toLocaleTimeString([], {{hour:'2-digit',minute:'2-digit',second:'2-digit'}});
+}}
+
+async function load(force=false) {{
+  try {{
+    const r = await fetch('/soc-portal-api/soc-workbench/ops-desk' + (force ? '?force=1' : ''));
+    if (r.ok) renderData(await r.json());
+  }} catch (_) {{}}
+}}
+load();
+setInterval(() => load(false), 3000);
+</script>
+</body>
+</html>
+"""
