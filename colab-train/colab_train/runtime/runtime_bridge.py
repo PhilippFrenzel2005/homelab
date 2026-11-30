@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -13,6 +14,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from websockets.exceptions import ConnectionClosed, WebSocketException
@@ -485,6 +487,38 @@ class _JobRuntime:
                 )
 
         raise RuntimeError("Kernel execution failed after reconnect")
+
+    def upload_file(self, local_path: Path, remote_path: str) -> None:
+        """Upload a file directly over IPv4 via Jupyter Contents REST API (no colab subprocess)."""
+        rel = remote_path.lstrip("/")
+        b64_content = base64.b64encode(local_path.read_bytes()).decode("ascii")
+        parent = str(Path(rel).parent)
+        for attempt in range(2):
+            entry = self._ensure_valid_proxy(force_refresh=(attempt > 0))
+            base_url = entry["url"].rstrip("/")
+            hdrs = self._headers(entry["token"])
+            if parent and parent != ".":
+                # Ensure parent directory chain exists
+                cur = ""
+                for part in Path(parent).parts:
+                    cur = f"{cur}/{part}" if cur else part
+                    self._http.put(
+                        f"{base_url}/api/contents/{quote(cur, safe='/')}",
+                        headers=hdrs,
+                        json={"type": "directory"},
+                        timeout=15.0,
+                    )
+            resp = self._http.put(
+                f"{base_url}/api/contents/{quote(rel, safe='/')}",
+                headers=hdrs,
+                json={"type": "file", "format": "base64", "content": b64_content},
+                timeout=120.0,
+            )
+            if resp.status_code == 401 and attempt == 0:
+                continue
+            if resp.status_code not in (200, 201):
+                raise RuntimeError(f"Jupyter upload to {remote_path} failed (HTTP {resp.status_code})")
+            return
 
     def read_gpu_sidecar(self) -> dict[str, Any] | None:
         """Read `/content/.ctrain/gpu.json` via Jupyter Contents REST API (bypasses kernel!)."""

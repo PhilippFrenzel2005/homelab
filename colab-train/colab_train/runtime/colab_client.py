@@ -15,14 +15,14 @@ COLAB_BIN = os.environ.get("COLAB_CLI_BIN", "/usr/local/bin/colab")
 
 # All Google Colab hardware targets supported by google-colab-cli v0.8.0
 HARDWARE_CATALOG: list[dict[str, Any]] = [
-    {"id": "H100", "label": "NVIDIA H100", "kind": "gpu", "flag": ("--gpu", "H100"), "vram": "80 GB", "high_mem_ok": True, "tier": "Pro+ / PayG"},
-    {"id": "A100", "label": "NVIDIA A100", "kind": "gpu", "flag": ("--gpu", "A100"), "vram": "40–80 GB", "high_mem_ok": True, "tier": "Pro / Pro+"},
-    {"id": "G4", "label": "NVIDIA G4", "kind": "gpu", "flag": ("--gpu", "G4"), "vram": "24 GB", "high_mem_ok": True, "tier": "Pro"},
-    {"id": "L4", "label": "NVIDIA L4", "kind": "gpu", "flag": ("--gpu", "L4"), "vram": "24 GB", "high_mem_ok": False, "tier": "Pro"},
-    {"id": "T4", "label": "NVIDIA T4", "kind": "gpu", "flag": ("--gpu", "T4"), "vram": "16 GB", "high_mem_ok": True, "tier": "Standard"},
-    {"id": "V6E1", "label": "Google TPU v6e-1", "kind": "tpu", "flag": ("--tpu", "V6E1"), "vram": "32 GB HBM", "high_mem_ok": False, "tier": "TPU"},
-    {"id": "V5E1", "label": "Google TPU v5e-1", "kind": "tpu", "flag": ("--tpu", "V5E1"), "vram": "16 GB HBM", "high_mem_ok": False, "tier": "TPU"},
-    {"id": "CPU", "label": "CPU Runtime", "kind": "cpu", "flag": None, "vram": "System RAM", "high_mem_ok": True, "tier": "Standard"},
+    {"id": "H100", "label": "NVIDIA H100", "kind": "gpu", "flag": ("--gpu", "H100"), "vram": "80 GB", "vram_gb": 80, "high_mem_ok": False, "tier": "Pro+ / PayG"},
+    {"id": "A100", "label": "NVIDIA A100", "kind": "gpu", "flag": ("--gpu", "A100"), "vram": "40–80 GB", "vram_gb": 40, "high_mem_ok": True, "tier": "Pro / Pro+"},
+    {"id": "G4", "label": "NVIDIA G4 (RTX PRO 6000)", "kind": "gpu", "flag": ("--gpu", "G4"), "vram": "96 GB", "vram_gb": 96, "high_mem_ok": False, "tier": "Pro+"},
+    {"id": "L4", "label": "NVIDIA L4", "kind": "gpu", "flag": ("--gpu", "L4"), "vram": "24 GB", "vram_gb": 24, "high_mem_ok": False, "tier": "Pro"},
+    {"id": "T4", "label": "NVIDIA T4", "kind": "gpu", "flag": ("--gpu", "T4"), "vram": "16 GB", "vram_gb": 16, "high_mem_ok": True, "tier": "Standard"},
+    {"id": "V6E1", "label": "Google TPU v6e-1", "kind": "tpu", "flag": ("--tpu", "V6E1"), "vram": "32 GB HBM", "vram_gb": 32, "high_mem_ok": False, "tier": "TPU"},
+    {"id": "V5E1", "label": "Google TPU v5e-1", "kind": "tpu", "flag": ("--tpu", "V5E1"), "vram": "16 GB HBM", "vram_gb": 16, "high_mem_ok": False, "tier": "TPU"},
+    {"id": "CPU", "label": "CPU Runtime", "kind": "cpu", "flag": None, "vram": "System RAM", "vram_gb": 0, "high_mem_ok": True, "tier": "Standard"},
 ]
 
 HARDWARE_BY_ID: dict[str, dict[str, Any]] = {h["id"]: h for h in HARDWARE_CATALOG}

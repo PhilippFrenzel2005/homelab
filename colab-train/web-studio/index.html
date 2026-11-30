@@ -558,6 +558,10 @@
                 <option value="T4">T4</option>
                 <option value="CPU">CPU</option>
               </select>
+              <label style="display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);cursor:pointer;white-space:nowrap">
+                <input type="checkbox" id="ai-load-fallback" checked>
+                Fallback
+              </label>
               <button class="btn" id="btn-aimodels-refresh" type="button">Refresh</button>
             </div>
           </div>
@@ -1832,13 +1836,14 @@ async function loadAiModels(force = false) {
 
 async function loadModelInColab(modelName, btn) {
   const hw = document.getElementById('ai-load-hw').value || 'A100';
+  const autoFallback = document.getElementById('ai-load-fallback')?.checked !== false;
   if (btn) btn.disabled = true;
-  toast(`Launching Colab ${hw} and pulling ${modelName} from Google Drive…`);
+  toast(`Launching Colab ${hw}${autoFallback ? ' (+ fallback)' : ''} for ${modelName}…`);
   try {
     const resp = await fetch(`/api/ai-models/${encodeURIComponent(modelName)}/load`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ hardware: hw }),
+      body: JSON.stringify({ hardware: hw, auto_fallback: autoFallback }),
     });
     const d = await resp.json().catch(() => ({}));
     if (!resp.ok || !d.ok) { toast(d.detail || `Load failed (HTTP ${resp.status})`); return; }

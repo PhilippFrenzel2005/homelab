@@ -58,6 +58,7 @@ class JobCreateRequest(BaseModel):
     mode: str = Field(default="script_repo", pattern="^(script_repo|llm_preset|notebook|interactive_vm)$")
     preset: str = ""
     hardware: str = "A100"
+    fallback_hardware: list[str] = Field(default_factory=list)
     high_mem: bool = False
     auto_stop: bool | None = None
     drive_sync: bool = True
@@ -84,6 +85,8 @@ class ModelPullRequest(BaseModel):
 class ModelLoadRequest(BaseModel):
     hardware: str = "A100"
     high_mem: bool = False
+    auto_fallback: bool = True
+    fallback_hardware: list[str] = Field(default_factory=list)
     packages: list[str] = Field(default_factory=lambda: ["transformers", "accelerate"])
     session_name: str = ""
 
@@ -409,12 +412,24 @@ def create_app(
             safe_name = sanitize_model_name(model_name)
             slug = safe_name[:12].lower().strip("-.") or "model"
             sess = req.session_name.strip() or f"ai-{slug}-{secrets.token_hex(2)}"
+            fb_list = list(req.fallback_hardware)
+            if req.auto_fallback and not fb_list and req.hardware.strip().upper() != "CPU":
+                # Choose VRAM-compatible GPU fallbacks based on model size on Drive
+                _, _, _, known_models = _get_drive_summary(force=False)
+                size_gb = next(
+                    (float(m.get("size_gb") or 0) for m in known_models if m.get("name") == safe_name),
+                    0.0,
+                )
+                pool = ["G4", "A100", "H100"] if size_gb >= 20.0 else ["A100", "G4", "H100", "L4", "T4"]
+                primary_up = req.hardware.strip().upper()
+                fb_list = [g for g in pool if g != primary_up]
             job = manager.submit_job(
                 {
                     "name": f"use-{safe_name}",
                     "mode": "interactive_vm",
                     "preset": "interactive-vm",
                     "hardware": req.hardware,
+                    "fallback_hardware": fb_list,
                     "high_mem": req.high_mem,
                     "auto_stop": False,
                     "drive_sync": False,

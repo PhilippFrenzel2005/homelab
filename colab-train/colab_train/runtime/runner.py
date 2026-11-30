@@ -1099,7 +1099,10 @@ print('\\nCHAT_JSON=' + json.dumps({{
         def on_proc(p: Any) -> None:
             self._set_active_proc(job_id, p)
 
-        self.client.upload(session, self.rclone_conf, "/content/.ctrain/.rclone.conf", config_path=cfg_path, on_proc=on_proc)
+        if self.bridge is not None:
+            self.bridge.get(job_id, session, cfg_path).upload_file(self.rclone_conf, "/content/.ctrain/.rclone.conf")
+        else:
+            self.client.upload(session, self.rclone_conf, "/content/.ctrain/.rclone.conf", config_path=cfg_path, on_proc=on_proc)
         pull_code = f"""\
 import os, shutil, subprocess
 from pathlib import Path
@@ -1228,9 +1231,11 @@ print(tok.decode(out[0][inputs.input_ids.shape[1]:], skip_special_tokens=True))
         try:
             # 1. Provision Colab VM
             self.store.update_job(job_id, status="provisioning", started_at=utc_now())
+            fb_hw: list[str] = [str(x).strip() for x in (cfg.get("fallback_hardware") or []) if str(x).strip()]
+            fb_note = f" fallback={fb_hw}" if fb_hw else ""
             self.store.append_log(
                 job_id,
-                f"[ctrain] Provisioning Colab VM session={session} hardware={job['hardware']} high_mem={job['high_mem']}...",
+                f"[ctrain] Provisioning Colab VM session={session} hardware={job['hardware']} high_mem={job['high_mem']}{fb_note}...",
             )
 
             def _set_proc(p: Any) -> None:
@@ -1240,16 +1245,36 @@ print(tok.decode(out[0][inputs.input_ids.shape[1]:], skip_special_tokens=True))
                 if ln.strip():
                     self.store.append_log(job_id, f"[colab] {ln}")
 
-            self.client.create_session(
-                session,
-                job["hardware"],
-                high_mem=bool(job["high_mem"]),
-                config_path=cfg_path,
-                on_line=_log_line,
-                on_proc=_set_proc,
-            )
-            vm_created = True
-            url = self.client.get_url(session, config_path=cfg_path)
+            url = ""
+            if self.control is not None:
+                assigned = self.control.assign_runtime(
+                    session,
+                    job["hardware"],
+                    high_mem=bool(job["high_mem"]),
+                    cfg_path=cfg_path,
+                    fallback_hardware=fb_hw,
+                    retries_per_hw=2 if fb_hw else 4,
+                    retry_backoff_sec=3.0,
+                    stop_event=stop_ev,
+                    on_line=_log_line,
+                )
+                vm_created = True
+                url = self.control.colab_web_url(assigned.endpoint)
+                actual_hw = "CPU" if assigned.accelerator.upper() == "NONE" else assigned.accelerator.upper()
+                if actual_hw and actual_hw != job["hardware"]:
+                    job["hardware"] = actual_hw
+                    self.store.update_job(job_id, hardware=actual_hw)
+            else:
+                self.client.create_session(
+                    session,
+                    job["hardware"],
+                    high_mem=bool(job["high_mem"]),
+                    config_path=cfg_path,
+                    on_line=_log_line,
+                    on_proc=_set_proc,
+                )
+                vm_created = True
+                url = self.client.get_url(session, config_path=cfg_path)
             hw_detected = self._detect_hardware(job_id, session, cfg_path, on_proc=_set_proc)
             self.store.update_job(job_id, colab_url=url, gpu_detected=hw_detected or job["hardware"])
             self.store.append_log(job_id, f"[ctrain] Allocated runtime: {hw_detected or job['hardware']}")
@@ -1338,7 +1363,7 @@ print(tok.decode(out[0][inputs.input_ids.shape[1]:], skip_special_tokens=True))
                     pip_args: list[str] = []
                     if req_file:
                         remote_req = f"/content/.ctrain/{req_file.name}"
-                        self.client.upload(session, req_file, remote_req, config_path=cfg_path, on_proc=_set_proc)
+                        self.bridge.get(job_id, session, cfg_path).upload_file(req_file, remote_req)
                         pip_args.extend(["-r", remote_req])
                     pip_args.extend(packages)
                     install_code = (

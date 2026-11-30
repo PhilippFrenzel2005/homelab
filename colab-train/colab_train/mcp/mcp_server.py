@@ -232,6 +232,7 @@ def build_mcp_train_server(
         model_name: str,
         hardware: str = "A100",
         high_mem: bool = False,
+        auto_fallback: bool = True,
         packages: list[str] | None = None,
         session_name: str = "",
     ) -> str:
@@ -240,6 +241,7 @@ def build_mcp_train_server(
         payload = {
             "hardware": hardware,
             "high_mem": high_mem,
+            "auto_fallback": auto_fallback,
             "packages": list(packages) if packages is not None else ["transformers", "accelerate"],
             "session_name": session_name,
         }
