@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "n8n-mcp": {
+      "tools": {
+        "search_workflows": { "eager": true },
+        "get_workflow_details": { "eager": true },
+        "execute_workflow": { "eager": true },
+        "search_workflow_executions": { "eager": true },
+        "get_workflow_execution": { "eager": true },
+        "create_workflow_from_code": { "eager": true },
+        "update_workflow": { "eager": true },
+        "validate_workflow": { "eager": true },
+        "search_agents": { "eager": true },
+        "call_agent": { "eager": true }
+      },
+      "url": "http://127.0.0.1:8800/n8n/mcp",
+      "headers": {
+        "Authorization": "Bearer <MCP_BEARER_TOKEN>"
+      }
+    }
+  }
+}

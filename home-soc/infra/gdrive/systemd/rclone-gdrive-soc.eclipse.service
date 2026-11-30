@@ -1,0 +1,23 @@
+[Unit]
+Description=Rclone VFS Mount for Homelab SOC 20TB Google Drive Lakehouse (eclipse NVMe cache)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStartPre=/usr/bin/mkdir -p /srv/gdrive /srv/homelab/rclone-cache
+ExecStart=/usr/bin/rclone mount gdrive: /srv/gdrive --drive-root-folder-id 1rllz31-zxW2Ni68rqIIKa8cwSBxYcOsE \
+    --config /root/.config/rclone/rclone.conf \
+    --bind 0.0.0.0 \
+    --cache-dir /srv/homelab/rclone-cache \
+    --vfs-cache-mode full \
+    --vfs-cache-max-size 40G \
+    --dir-cache-time 5m
+ExecStop=/bin/sh -c '/usr/bin/fusermount3 -uz /srv/gdrive || /bin/umount -l /srv/gdrive'
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

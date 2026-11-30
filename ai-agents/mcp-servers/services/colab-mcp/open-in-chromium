@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+import json, sys, urllib.parse, urllib.request, subprocess, os
+
+url = sys.argv[1] if len(sys.argv) > 1 else "https://colab.research.google.com/"
+encoded = urllib.parse.quote(url, safe="")
+try:
+    with urllib.request.urlopen("http://127.0.0.1:9222/json/list", timeout=3) as resp:
+        pages = json.loads(resp.read().decode("utf-8"))
+    for p in pages:
+        if p.get("type") == "page":
+            purl = p.get("url", "")
+            pid = p.get("id", "")
+            if pid and ("mcpProxyPort=" in purl or "localhost:8802/oauth2callback" in purl or "accounts.google.com/signin/oauth/error" in purl):
+                try:
+                    urllib.request.urlopen(f"http://127.0.0.1:9222/json/close/{pid}", timeout=2).read()
+                except Exception:
+                    pass
+    req = urllib.request.Request(f"http://127.0.0.1:9222/json/new?{encoded}", method="PUT")
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        resp.read()
+    sys.exit(0)
+except Exception:
+    env = os.environ.copy()
+    env["DISPLAY"] = ":99"
+    subprocess.Popen(
+        [
+            "chromium",
+            "--no-sandbox",
+            "--disable-dev-shm-usage",
+            "--disable-gpu",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--password-store=basic",
+            "--remote-debugging-address=127.0.0.1",
+            "--remote-debugging-port=9222",
+            "--user-data-dir=/data/chrome-profile",
+            "--window-position=0,0",
+            "--window-size=1440,900",
+            url,
+        ],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )

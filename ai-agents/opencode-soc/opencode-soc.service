@@ -1,0 +1,18 @@
+[Unit]
+Description=OpenCode SOC Web & API Server (OpenRouter + Full SOC Access)
+After=network-online.target tailscaled.service docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/homelab/home-soc
+EnvironmentFile=/root/.config/opencode/env
+Environment=HOME=/root
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/local/bin/opencode serve --hostname 100.81.76.81 --port 8452
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

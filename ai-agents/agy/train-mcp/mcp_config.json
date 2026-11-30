@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "train-mcp": {
+      "tools": {
+        "train_overview": { "eager": true },
+        "train_list_jobs": { "eager": true },
+        "train_get_job": { "eager": true },
+        "train_launch_job": { "eager": true },
+        "train_stop_job": { "eager": true },
+        "train_exec": { "eager": true },
+        "train_chat": { "eager": true },
+        "train_list_models": { "eager": true },
+        "train_load_model": { "eager": true }
+      },
+      "url": "http://127.0.0.1:8800/train/mcp",
+      "headers": {
+        "Authorization": "Bearer <MCP_BEARER_TOKEN>"
+      }
+    }
+  }
+}

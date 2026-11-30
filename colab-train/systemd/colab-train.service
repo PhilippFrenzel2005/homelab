@@ -1,0 +1,24 @@
+[Unit]
+Description=ColabTrain AI Studio & CLI Orchestration Daemon
+After=network-online.target rclone-gdrive-soc.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/homelab/colab-train
+Environment=HOME=/root
+Environment=PATH=/root/homelab/colab-train/.venv/bin:/usr/local/bin:/usr/bin:/bin
+Environment=COLAB_TRAIN_HOST=127.0.0.1
+Environment=COLAB_TRAIN_PORT=8467
+Environment=COLAB_TRAIN_STATE_DIR=/var/lib/colab-train
+Environment=COLAB_TRAIN_GDRIVE_DIR=/srv/gdrive/models
+Environment=COLAB_TRAIN_AI_MODELS_DIR=/srv/ai-models
+Environment=COLAB_TRAIN_RCLONE_SSH_HOST=jumphost-vps
+ExecStart=/root/homelab/colab-train/.venv/bin/uvicorn colab_train.api.server:create_app --factory --host 127.0.0.1 --port 8467 --timeout-graceful-shutdown 3
+TimeoutStopSec=5
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

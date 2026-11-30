@@ -1,0 +1,142 @@
+sources:
+  wazuh_archives:
+    type: file
+    include:
+      - /var/lib/wazuh-logs/archives/archives.json
+    read_from: end
+
+  wazuh_alerts:
+    type: file
+    include:
+      - /var/lib/wazuh-logs/alerts/alerts.json
+    read_from: end
+
+  detector_verdicts_file:
+    type: file
+    include:
+      - /srv/soc/data/detector-verdicts.jsonl
+    read_from: beginning
+
+transforms:
+  wazuh_to_ocsf:
+    type: remap
+    inputs:
+      - wazuh_archives
+      - wazuh_alerts
+    source: |
+      parsed, err = parse_json(.message)
+      if err != null { abort }
+      agent_name = to_string(parsed.agent.name) ?? "daybreak"
+      rule_lvl = to_int(parsed.rule.level) ?? 0
+      sev = if rule_lvl >= 13 {
+        "critical"
+      } else if rule_lvl >= 10 {
+        "high"
+      } else if rule_lvl >= 7 {
+        "medium"
+      } else if rule_lvl >= 4 {
+        "low"
+      } else {
+        "informational"
+      }
+
+      ev_code = to_string(parsed.data.win.system.eventID) ?? to_string(parsed.rule.id) ?? ""
+      proc_guid = to_string(parsed.data.win.eventdata.processGuid) ?? to_string(parsed.data.audit.pid) ?? ""
+      parent_guid = to_string(parsed.data.win.eventdata.parentProcessGuid) ?? to_string(parsed.data.audit.ppid) ?? ""
+      proc_path = to_string(parsed.data.win.eventdata.image) ?? to_string(parsed.data.audit.exe) ?? to_string(parsed.decoder.name) ?? ""
+      parent_path = to_string(parsed.data.win.eventdata.parentImage) ?? ""
+      cmd = to_string(parsed.data.win.eventdata.commandLine) ?? to_string(parsed.full_log) ?? ""
+      actor = to_string(parsed.data.win.eventdata.user) ?? to_string(parsed.data.win.eventdata.subjectUserName) ?? to_string(parsed.data.srcuser) ?? ""
+      target_u = to_string(parsed.data.win.eventdata.targetUserName) ?? to_string(parsed.data.dstuser) ?? ""
+      f_path = to_string(parsed.data.win.eventdata.targetFilename) ?? to_string(parsed.syscheck.path) ?? ""
+      s_ip = to_string(parsed.data.win.eventdata.sourceIp) ?? to_string(parsed.data.srcip) ?? ""
+      d_ip = to_string(parsed.data.win.eventdata.destinationIp) ?? to_string(parsed.data.dstip) ?? ""
+      d_port = to_int(parsed.data.win.eventdata.destinationPort) ?? to_int(parsed.data.dstport) ?? 0
+
+      cls = if f_path != "" {
+        "file_activity"
+      } else if d_ip != "" {
+        "network_activity"
+      } else {
+        "process_activity"
+      }
+
+      out = {}
+      out.event_uid = uuid_v4()
+      out.class_name = cls
+      out.event_code = ev_code
+      out.severity = sev
+      out.rule_id = to_string(parsed.rule.id) ?? ""
+      out.rule_title = to_string(parsed.rule.description) ?? ""
+      out.host_name = agent_name
+      out.actor_user = actor
+      out.target_user = target_u
+      out.process_uid = proc_guid
+      out.parent_process_uid = parent_guid
+      out.process_path = proc_path
+      out.parent_process_path = parent_path
+      out.cmd_line = cmd
+      out.file_path = f_path
+      out.src_ip = s_ip
+      out.dst_ip = d_ip
+      out.dst_port = d_port
+      out.raw_json = encode_json(parsed)
+      . = out
+
+  verdicts_to_ch:
+    type: remap
+    inputs:
+      - detector_verdicts_file
+    source: |
+      v, err = parse_json(.message)
+      if err != null { abort }
+      out = {}
+      out.verdict_id = to_string(v.verdict_id) ?? uuid_v4()
+      out.window_id = to_string(v.window_id) ?? ""
+      out.host_name = to_string(v.host_name) ?? ""
+      out.detector_id = to_string(v.detector_id) ?? ""
+      out.model_version = to_string(v.model_version) ?? ""
+      out.severity = to_string(v.severity) ?? "high"
+      out.summary = to_string(v.summary) ?? ""
+      out.scores_json = encode_json(v.scores)
+      out.attributions_json = encode_json(v.attributions)
+      out.mitre_ids = v.mitre_ids
+      . = out
+
+sinks:
+  clickhouse_ocsf_events:
+    type: clickhouse
+    inputs:
+      - wazuh_to_ocsf
+    endpoint: http://192.168.178.130:8123
+    database: soc
+    table: ocsf_events
+    auth:
+      strategy: basic
+      user: soc_writer
+      password: "${CLICKHOUSE_WRITER_PASSWORD}"
+    skip_unknown_fields: true
+
+  clickhouse_verdicts:
+    type: clickhouse
+    inputs:
+      - verdicts_to_ch
+    endpoint: http://192.168.178.130:8123
+    database: soc
+    table: detector_verdicts
+    auth:
+      strategy: basic
+      user: soc_writer
+      password: "${CLICKHOUSE_WRITER_PASSWORD}"
+    skip_unknown_fields: true
+
+  local_detector_bus:
+    type: http
+    inputs:
+      - wazuh_to_ocsf
+    uri: http://127.0.0.1:8905/v1/ingest
+    encoding:
+      codec: json
+    batch:
+      max_events: 10
+      timeout_secs: 1

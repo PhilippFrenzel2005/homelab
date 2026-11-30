@@ -1,0 +1,12 @@
+{
+  "name": "homelab-ssh",
+  "displayName": "Homelab Root SSH",
+  "version": "1.0.0",
+  "description": "Full root SSH command execution, file transfer, and server health inspection for daybreak, eclipse, and ionos-server.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check system health, disk usage, and Docker containers on daybreak and eclipse",
+    "Inspect systemd logs and failed services across my homelab servers",
+    "Run a root command across daybreak and eclipse and compare the output"
+  ]
+}

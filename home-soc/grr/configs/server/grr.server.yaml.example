@@ -1,0 +1,35 @@
+Server.initialized: true
+Server.fleetspeak_server: fleetspeak-admin:4444
+Server.fleetspeak_message_listen_address: grr-fleetspeak-frontend:11111
+
+AdminUI.csrf_secret_key: CHANGE_ME
+AdminUI.url: https://velo.frenzel.lol
+AdminUI.bind: 0.0.0.0
+
+API.DefaultRouter: ApiCallRouterWithoutChecks
+
+Mysql.host: mysql-host
+Mysql.port: 3306
+Mysql.database_name: fleetspeak
+Mysql.database_password: CHANGE_ME
+Mysql.database_username: fleetspeak-user
+Mysql.database: grr
+Mysql.password: CHANGE_ME
+Mysql.username: grru
+
+Blobstore.implementation: DbBlobStore
+Database.implementation: MysqlDB
+
+Client.executable_signing_public_key: "%(/configs/public-key.pem|file)"
+PrivateKeys.executable_signing_private_key: "%(/configs/private-key.pem|file)"
+
+ClientBuilder.fleetspeak_bundled: true
+ClientBuilder.template_dir: /client_templates
+ClientBuilder.executables_dir: /client_installers
+
+Target:Linux:
+  ClientBuilder.fleetspeak_client_config: /configs/client/linux_client.config
+Target:Windows:
+  ClientBuilder.fleetspeak_client_config: /configs/client/windows_client.config
+Target:Darwin:
+  ClientBuilder.fleetspeak_client_config: /configs/client/linux_client.config

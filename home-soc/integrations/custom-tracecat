@@ -1,0 +1,111 @@
+#!/var/ossec/framework/python/bin/python3
+"""Wazuh Manager custom integrator -> Tracecat SOAR Webhook.
+
+Invoked by wazuh-integratord as:
+    custom-tracecat <alert_file_json> <api_key> <hook_url>
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+
+def _level_to_severity(level: int) -> tuple[str, str]:
+    if level >= 14:
+        return "critical", "critical"
+    if level >= 12:
+        return "high", "high"
+    if level >= 7:
+        return "medium", "medium"
+    return "low", "low"
+
+
+def _build_payload(alert: dict[str, Any]) -> dict[str, Any]:
+    rule = alert.get("rule") or {}
+    agent = alert.get("agent") or {}
+    mitre = rule.get("mitre") or {}
+    level = int(rule.get("level") or 0)
+    severity, priority = _level_to_severity(level)
+
+    rule_id = str(rule.get("id") or "unknown")
+    rule_desc = str(rule.get("description") or "Wazuh Alert")
+    agent_name = str(agent.get("name") or "unknown-agent")
+    agent_id = str(agent.get("id") or "000")
+    agent_ip = str(agent.get("ip") or "")
+    mitre_ids = mitre.get("id") or []
+    mitre_tactics = mitre.get("tactic") or []
+    full_log = str(alert.get("full_log") or "")
+    ts = str(alert.get("timestamp") or "")
+
+    summary = f"[Wazuh L{level}] {rule_desc} ({agent_name})"
+    desc_lines = [
+        f"**Rule:** `{rule_id}` (Level `{level}`) — {rule_desc}",
+        f"**Agent:** `{agent_name}` (ID `{agent_id}`, IP `{agent_ip or 'n/a'}`)",
+        f"**Timestamp:** `{ts}`",
+    ]
+    if mitre_ids:
+        desc_lines.append(
+            f"**MITRE ATT&CK:** {', '.join(mitre_ids)}"
+            + (f" ({', '.join(mitre_tactics)})" if mitre_tactics else "")
+        )
+    if full_log:
+        desc_lines.append(f"\n**Raw Log:**\n```\n{full_log[:2000]}\n```")
+
+    return {
+        "source": "wazuh",
+        "summary": summary[:240],
+        "description": "\n".join(desc_lines),
+        "severity": severity,
+        "priority": priority,
+        "rule_id": rule_id,
+        "rule_level": level,
+        "rule_description": rule_desc,
+        "agent_id": agent_id,
+        "agent_name": agent_name,
+        "agent_ip": agent_ip,
+        "mitre_ids": mitre_ids,
+        "mitre_tactics": mitre_tactics,
+        "timestamp": ts,
+        "full_log": full_log[:4000],
+        "alert": alert,
+    }
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 4:
+        sys.stderr.write("Usage: custom-tracecat <alert_file> <api_key> <hook_url>\n")
+        return 1
+
+    alert_path = Path(argv[1])
+    hook_url = argv[3].strip()
+    if not hook_url:
+        return 1
+
+    alert = json.loads(alert_path.read_text(encoding="utf-8"))
+    payload = _build_payload(alert)
+    body = json.dumps(payload).encode("utf-8")
+
+    req = urllib.request.Request(
+        hook_url,
+        data=body,
+        headers={"Content-Type": "application/json", "User-Agent": "wazuh-custom-tracecat/1.0"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            if resp.status >= 300:
+                sys.stderr.write(f"Tracecat webhook returned HTTP {resp.status}\n")
+                return 1
+    except urllib.error.URLError as exc:
+        sys.stderr.write(f"Tracecat webhook POST failed: {exc}\n")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

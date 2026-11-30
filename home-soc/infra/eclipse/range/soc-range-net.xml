@@ -1,0 +1,17 @@
+<network>
+  <name>soc-range</name>
+  <bridge name="br-soc-range" stp="off" delay="0"/>
+  <mac address="52:54:00:66:66:01"/>
+  <!-- Open mode lets our explicit nftables table `inet soc_range` own NAT vs Air-Gap & LAN drops -->
+  <forward mode="open"/>
+  <domain name="corp.soc.lab" localOnly="yes"/>
+  <ip address="10.66.66.1" netmask="255.255.255.0">
+    <dhcp>
+      <range start="10.66.66.100" end="10.66.66.199"/>
+      <host mac="52:54:00:66:66:10" name="win-dc01" ip="10.66.66.10"/>
+      <host mac="52:54:00:66:66:11" name="win-ws01" ip="10.66.66.11"/>
+      <host mac="52:54:00:66:66:12" name="lin-srv01" ip="10.66.66.12"/>
+      <host mac="52:54:00:66:66:50" name="purple-01" ip="10.66.66.50"/>
+    </dhcp>
+  </ip>
+</network>

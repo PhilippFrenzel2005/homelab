@@ -1,0 +1,27 @@
+{
+  "rule_id": "9b2f4c10-4111-4a22-9c33-000000000110",
+  "must_match": [
+    {
+      "Image": "C:\\Windows\\System32\\reg.exe",
+      "CommandLine": "reg.exe save hklm\\sam C:\\Windows\\Temp\\sam.save",
+      "User": "CORP\\Administrator"
+    },
+    {
+      "Image": "C:\\Windows\\System32\\rundll32.exe",
+      "CommandLine": "rundll32.exe C:\\Windows\\System32\\comsvcs.dll, MiniDump 612 C:\\Temp\\lsass.dmp full",
+      "User": "CORP\\Administrator"
+    }
+  ],
+  "must_ignore": [
+    {
+      "Image": "C:\\Windows\\System32\\reg.exe",
+      "CommandLine": "reg.exe query HKLM\\SOFTWARE\\Elastic",
+      "User": "CORP\\Administrator"
+    },
+    {
+      "Image": "C:\\Windows\\System32\\ntdsutil.exe",
+      "CommandLine": "ntdsutil \"ac i ntds\" ifm \"create full C:\\Backups\\ad\" q q",
+      "User": "CORP\\backup-svc"
+    }
+  ]
+}

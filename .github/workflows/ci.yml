@@ -1,0 +1,46 @@
+name: Homelab Monorepo CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  home-soc:
+    name: Home SOC (Pytest, Ruff & Sigma DaC Gate)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: home-soc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Sync dependencies
+        run: uv sync --dev
+      - name: Lint packages, purple-team & tests
+        run: uv run ruff check packages purple-team tests
+      - name: Run unit & security policy tests
+        run: uv run pytest -v
+      - name: Validate Sigma rules, Elastic EQL, ClickHouse SQL & benign-twin fixtures
+        run: uv run soc-dac build --out-dir /tmp/dac-build
+      - name: Validate pluggable detector lockfile schema
+        run: uv run python -c "from pathlib import Path; from homelab_soc.contracts import verify_detector_lockfile; verify_detector_lockfile(Path('detectors.lock.toml'))"
+
+  colab-train:
+    name: ColabTrain (Pytest & Ruff)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: colab-train
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Sync dependencies
+        run: uv sync --extra dev
+      - name: Lint colab_train & tests
+        run: uv run ruff check colab_train tests
+      - name: Run unit & MCP tests
+        run: uv run pytest -v

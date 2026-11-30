@@ -1,0 +1,18 @@
+title: Active Directory DCSync Replication Rights Abuse
+id: 9b2f4c10-4111-4a22-9c33-000000000102
+status: stable
+description: Detects non-machine accounts invoking DS-Replication-Get-Changes-All (DCSync) against corp.soc.lab.
+level: critical
+tags:
+  - attack.credential_access
+  - attack.t1003.006
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4662
+    Properties|contains: "1131f6ad-9c07-11d1-f79f-00c04fc2dcd2"
+  filter_dc_machine:
+    SubjectUserName|endswith: "$"
+  condition: selection and not filter_dc_machine

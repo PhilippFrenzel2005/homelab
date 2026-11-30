@@ -1,0 +1,5 @@
+# Google Colab GPU Training & Compute Rules
+
+- **Mandatory `A100` / `H100` Hardware for Training:** Always use an **`NVIDIA A100`** (`--gpu A100`) or **`NVIDIA H100`** (`--gpu H100`) GPU for model training or fine-tuning in Google Colab (`colab` CLI). Never launch training jobs on `L4`, `T4`, other lower-tier GPUs, or CPU runtimes.
+- **Hard Pre-Flight GPU Gate:** Before starting any training workload on a session, verify `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader` (`colab status -s <name>` and/or `colab exec`) and assert `"A100"` or `"H100"` is allocated. If neither `A100` nor `H100` is available, stop immediately (`colab stop -s <name>`) and notify the user instead of falling back to `L4`/`T4`.
+- **Compute-Unit Hygiene & Immediate Teardown:** Always prefer `colab run --gpu A100 ...` for one-shot training scripts (which automatically releases the VM on completion or error), or explicitly run `colab stop -s <name>` immediately after artifacts are verified and downloaded/uploaded to Google Drive so zero compute units burn idle.

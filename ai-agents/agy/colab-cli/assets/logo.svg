@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <!-- 10% empty margin baked in (bounds: 14..114) -->
+  <!-- Google Colab-inspired infinity/notebook rings with high contrast on dark & light themes -->
+  <circle cx="45" cy="64" r="24" stroke="#F59E0B" stroke-width="12"/>
+  <circle cx="83" cy="64" r="24" stroke="#F97316" stroke-width="12"/>
+  <path d="M45 40 A24 24 0 0 1 66 52" stroke="#FBBF24" stroke-width="12" stroke-linecap="round"/>
+  <path d="M83 88 A24 24 0 0 1 62 76" stroke="#EA580C" stroke-width="12" stroke-linecap="round"/>
+</svg>

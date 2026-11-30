@@ -1,0 +1,23 @@
+{
+  "rule_id": "9b2f4c10-4111-4a22-9c33-000000000112",
+  "must_match": [
+    {
+      "ParentImage": "/bin/bash",
+      "CommandLine": "/bin/sh -c 'echo \"ssh-ed25519 AAAAC3 attacker\" >> /home/socadmin/.ssh/authorized_keys'"
+    },
+    {
+      "ParentImage": "/bin/sh",
+      "CommandLine": "sh -c 'echo \"* * * * * root /tmp/beacon.sh\" | tee /etc/cron.d/soc_backdoor'"
+    }
+  ],
+  "must_ignore": [
+    {
+      "ParentImage": "/usr/bin/dpkg",
+      "CommandLine": "sh -c 'cat /usr/share/pkg/cron > /etc/cron.d/logrotate'"
+    },
+    {
+      "ParentImage": "/bin/bash",
+      "CommandLine": "ls -la /etc/cron.d/"
+    }
+  ]
+}

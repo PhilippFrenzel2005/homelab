@@ -1,0 +1,107 @@
+name: mcp
+
+services:
+  mcp-ssh:
+    build: ./services/homelab-ssh
+    container_name: mcp-ssh
+    restart: unless-stopped
+    volumes:
+      - ./data/ssh:/root/.ssh:ro
+    expose:
+      - "8000"
+
+  mcp-gworkspace:
+    image: ghcr.io/taylorwilsdon/google_workspace_mcp:latest
+    container_name: mcp-gworkspace
+    restart: unless-stopped
+    environment:
+      - WORKSPACE_MCP_HOST=0.0.0.0
+      - PORT=8000
+      - WORKSPACE_MCP_CREDENTIALS_DIR=/data/credentials
+      - GOOGLE_OAUTH_CLIENT_ID=${GOOGLE_OAUTH_CLIENT_ID:-}
+      - GOOGLE_OAUTH_CLIENT_SECRET=${GOOGLE_OAUTH_CLIENT_SECRET:-}
+      - GOOGLE_OAUTH_REDIRECT_URI=http://localhost:8802/oauth2callback
+      - USER_GOOGLE_EMAIL=${USER_GOOGLE_EMAIL:-}
+      - OAUTHLIB_INSECURE_TRANSPORT=1
+    command:
+      - "exec /app/.venv/bin/python main.py --single-user --transport streamable-http --tool-tier extended --tools ${GWORKSPACE_TOOLS:-drive docs slides sheets gmail calendar tasks forms contacts}"
+    volumes:
+      - ./data/gworkspace:/data/credentials
+    expose:
+      - "8000"
+    ports:
+      - "127.0.0.1:8802:8000"
+
+  mcp-gcloud:
+    build: ./services/gcloud-mcp
+    container_name: mcp-gcloud
+    restart: unless-stopped
+    environment:
+      - CLOUDSDK_CONFIG=/data/gcloud
+      - CLOUDSDK_CORE_DISABLE_PROMPTS=1
+    volumes:
+      - ./data/gcloud:/data/gcloud
+    expose:
+      - "8000"
+
+  mcp-github:
+    image: ghcr.io/github/github-mcp-server:latest
+    container_name: mcp-github
+    restart: unless-stopped
+    command:
+      - "http"
+      - "--port"
+      - "8000"
+      - "--toolsets=default,actions,git,gists,labels,orgs,projects,security_advisories,code_security,dependabot,secret_protection"
+    expose:
+      - "8000"
+
+  mcp-browser:
+    build: ./services/browser-mcp
+    container_name: mcp-browser
+    restart: unless-stopped
+    shm_size: "1gb"
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
+      - 192.168.178.111
+    volumes:
+      - ./data/browser-profile:/data/browser-profile
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    expose:
+      - "8000"
+    ports:
+      - "100.81.76.81:8801:6080"
+      - "192.168.178.129:8801:6080"
+      - "127.0.0.1:8801:6080"
+
+  mcp-gateway:
+    image: nginx:1.27-alpine
+    container_name: mcp-gateway
+    restart: unless-stopped
+    depends_on:
+      - mcp-ssh
+      - mcp-gworkspace
+      - mcp-gcloud
+      - mcp-github
+      - mcp-browser
+    environment:
+      - MCP_BEARER_TOKEN=${MCP_BEARER_TOKEN}
+      - GITHUB_PERSONAL_ACCESS_TOKEN=${GITHUB_PERSONAL_ACCESS_TOKEN:-}
+      - N8N_MCP_ACCESS_TOKEN=${N8N_MCP_ACCESS_TOKEN:-}
+      - WINDOWS_MCP_TOKEN=${WINDOWS_MCP_TOKEN:-}
+      - NGINX_ENVSUBST_FILTER=^(MCP_BEARER_TOKEN|GITHUB_PERSONAL_ACCESS_TOKEN|N8N_MCP_ACCESS_TOKEN|WINDOWS_MCP_TOKEN)$
+    volumes:
+      - ./gateway/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "8800:8800"
+    networks:
+      - default
+      - soc_automation
+
+networks:
+  soc_automation:
+    external: true

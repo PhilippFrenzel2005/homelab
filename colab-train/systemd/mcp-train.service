@@ -1,0 +1,16 @@
+[Unit]
+Description=ColabTrain MCP Server (mcp-train)
+After=network-online.target colab-train.service
+Wants=colab-train.service
+
+[Service]
+Type=simple
+WorkingDirectory=/root/homelab/colab-train
+Environment=COLAB_TRAIN_API_URL=http://127.0.0.1:8467
+Environment=COLAB_TRAIN_TOKEN_PATH=/etc/colab-train/token
+ExecStart=/root/homelab/colab-train/.venv/bin/mcp-train --transport streamable-http --host 172.18.0.1 --port 8806
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,27 @@
+{
+  "rule_id": "9b2f4c10-4111-4a22-9c33-000000000105",
+  "must_match": [
+    {
+      "EventID": 7045,
+      "ServiceName": "bKpS1234",
+      "ImagePath": "C:\\Windows\\system32\\cmd.exe /Q /c certutil -backupKey C:\\Windows\\Temp\\ca"
+    },
+    {
+      "EventID": 7045,
+      "ServiceName": "RemExecSvc",
+      "ImagePath": "\\\\127.0.0.1\\ADMIN$\\__17959.exe"
+    }
+  ],
+  "must_ignore": [
+    {
+      "EventID": 7045,
+      "ServiceName": "CertSvc",
+      "ImagePath": "C:\\Windows\\system32\\certsrv.exe"
+    },
+    {
+      "EventID": 7045,
+      "ServiceName": "Elastic Agent",
+      "ImagePath": "C:\\Program Files\\Elastic\\Agent\\elastic-agent.exe"
+    }
+  ]
+}

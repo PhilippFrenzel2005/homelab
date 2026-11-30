@@ -1,0 +1,99 @@
+services:
+  opencti-redis:
+    image: redis:7-alpine
+    container_name: soc-opencti-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - opencti_redis:/data
+
+  opencti-rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: soc-opencti-rabbitmq
+    restart: unless-stopped
+    environment:
+      - RABBITMQ_DEFAULT_USER=opencti
+      - RABBITMQ_DEFAULT_PASS=CHANGE_ME
+    volumes:
+      - opencti_amqp:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  opencti-minio:
+    image: cgr.dev/chainguard/minio:latest
+    container_name: soc-opencti-minio
+    restart: unless-stopped
+    command: ["server", "/data"]
+    environment:
+      - MINIO_ROOT_USER=opencti
+      - MINIO_ROOT_PASSWORD=CHANGE_ME
+    volumes:
+      - opencti_s3:/data
+
+  opencti:
+    image: opencti/platform:latest
+    container_name: soc-opencti
+    restart: unless-stopped
+    depends_on:
+      opencti-redis:
+        condition: service_started
+      opencti-rabbitmq:
+        condition: service_healthy
+      opencti-minio:
+        condition: service_started
+    ports:
+      - "127.0.0.1:8463:8080"
+    environment:
+      - NODE_OPTIONS=--max-old-space-size=2048
+      - APP__PORT=8080
+      - APP__BASE_URL=https://cti.frenzel.lol
+      - APP__ADMIN__EMAIL=philippfrenzel2005@gmail.com
+      - APP__ADMIN__PASSWORD=CHANGE_ME
+      - APP__ENCRYPTION_KEY=mhRp5dib0AL6w4Oo+FA5OpDyGF3PABuyXzJtJi+EETs=
+      - APP__ADMIN__TOKEN=CHANGE_ME
+      - APP__APP_LOGS__LOGS_LEVEL=error
+      - REDIS__HOSTNAME=opencti-redis
+      - REDIS__PORT=6379
+      - ELASTICSEARCH__URL=http://192.168.178.130:9200
+      - ELASTICSEARCH__USERNAME=elastic
+      - ELASTICSEARCH__PASSWORD=CHANGE_ME
+      - ELASTICSEARCH__INDEX_PREFIX=opencti
+      - MINIO__ENDPOINT=opencti-minio
+      - MINIO__PORT=9000
+      - MINIO__USE_SSL=false
+      - MINIO__ACCESS_KEY=opencti
+      - MINIO__SECRET_KEY=CHANGE_ME
+      - RABBITMQ__HOSTNAME=opencti-rabbitmq
+      - RABBITMQ__PORT=5672
+      - RABBITMQ__PORT_MANAGEMENT=15672
+      - RABBITMQ__MANAGEMENT_SSL=false
+      - RABBITMQ__USERNAME=opencti
+      - RABBITMQ__PASSWORD=CHANGE_ME
+      - PROVIDERS__LOCAL__STRATEGY=LocalStrategy
+      - PROVIDERS__HEADER__STRATEGY=HttpHeaderStrategy
+      - PROVIDERS__HEADER__CONFIG__HEADER_EMAIL=Remote-Email
+      - PROVIDERS__HEADER__CONFIG__HEADER_NAME=Remote-Name
+      - PROVIDERS__HEADER__CONFIG__HEADER_FIRSTNAME=Remote-User
+      - PROVIDERS__HEADER__CONFIG__HEADER_GROUPS=Remote-Groups
+      - PROVIDERS__HEADER__CONFIG__GROUPS_MANAGEMENT__GROUPS_MAPPING=admins:Administrators
+      - PROVIDERS__HEADER__CONFIG__AUTO_CREATE_GROUPS=true
+      - PROVIDERS__HEADER__CONFIG__DEFAULT_GROUPS=Administrators
+
+  opencti-worker:
+    image: opencti/worker:latest
+    container_name: soc-opencti-worker
+    restart: unless-stopped
+    depends_on:
+      - opencti
+    environment:
+      - OPENCTI_URL=http://opencti:8080
+      - OPENCTI_TOKEN=CHANGE_ME
+      - WORKER_LOG_LEVEL=error
+
+volumes:
+  opencti_redis:
+  opencti_amqp:
+  opencti_s3:

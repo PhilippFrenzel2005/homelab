@@ -1,0 +1,14 @@
+services:
+  caldera:
+    image: ghcr.io/mitre/caldera:latest
+    container_name: soc-caldera
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8461:8888"
+      - "192.168.178.129:8888:8888"
+    command: ["--insecure"]
+    volumes:
+      - caldera_data:/usr/src/app/data
+
+volumes:
+  caldera_data:

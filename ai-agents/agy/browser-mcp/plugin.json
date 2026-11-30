@@ -1,0 +1,12 @@
+{
+  "name": "browser-mcp",
+  "displayName": "Browser MCP",
+  "version": "1.0.0",
+  "description": "Persistent headful Chromium + Official Playwright MCP (@playwright/mcp) shared with a Tailscale-only live noVNC session on daybreak, routed via /srv/mcp.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Navigate to the Homelab SOC portal or Wazuh Dashboard and inspect the rendered UI snapshot",
+    "Check Porkbun domain DNS settings using the persistent authenticated browser profile",
+    "Inspect browser console messages and network requests to debug a web UI error"
+  ]
+}

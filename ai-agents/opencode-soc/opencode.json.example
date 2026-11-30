@@ -1,0 +1,52 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "openrouter/deepseek/deepseek-v4.1-flash",
+  "small_model": "openrouter/deepseek/deepseek-v4.1-flash",
+  "permission": {
+    "*": "allow"
+  },
+  "mcp": {
+    "servers": {
+      "soc": {
+        "type": "remote",
+        "url": "http://127.0.0.1:8800/soc/mcp",
+        "headers": {
+          "Authorization": "Bearer <MCP_BEARER_TOKEN>"
+        }
+      },
+      "gworkspace": {
+        "type": "remote",
+        "url": "http://127.0.0.1:8800/gworkspace/mcp",
+        "headers": {
+          "Authorization": "Bearer <MCP_BEARER_TOKEN>"
+        }
+      },
+      "n8n": {
+        "type": "remote",
+        "url": "http://127.0.0.1:8800/n8n/mcp",
+        "headers": {
+          "Authorization": "Bearer <MCP_BEARER_TOKEN>"
+        }
+      },
+      "github": {
+        "type": "remote",
+        "url": "http://127.0.0.1:8800/github/mcp",
+        "headers": {
+          "Authorization": "Bearer <MCP_BEARER_TOKEN>"
+        }
+      },
+      "browser": {
+        "type": "remote",
+        "url": "http://127.0.0.1:8800/browser/mcp",
+        "headers": {
+          "Authorization": "Bearer <MCP_BEARER_TOKEN>"
+        }
+      }
+    },
+    "timeout": {
+      "startup": 15000,
+      "catalog": 15000,
+      "execution": 120000
+    }
+  }
+}

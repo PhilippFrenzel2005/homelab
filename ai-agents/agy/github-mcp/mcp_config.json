@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "github-mcp": {
+      "tools": {
+        "get_me": { "eager": true },
+        "search_repositories": { "eager": true },
+        "create_repository": { "eager": true },
+        "get_file_contents": { "eager": true },
+        "list_issues": { "eager": true },
+        "list_pull_requests": { "eager": true }
+      },
+      "url": "http://127.0.0.1:8800/github/mcp",
+      "headers": {
+        "Authorization": "Bearer <MCP_BEARER_TOKEN>"
+      }
+    }
+  }
+}

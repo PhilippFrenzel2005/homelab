@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "gworkspace-mcp": {
+      "tools": {
+        "start_google_auth": { "eager": true },
+        "search_drive_files": { "eager": true },
+        "create_doc": { "eager": true },
+        "import_to_google_doc": { "eager": true },
+        "get_doc_as_markdown": { "eager": true },
+        "create_presentation": { "eager": true },
+        "import_to_google_slides": { "eager": true },
+        "create_spreadsheet": { "eager": true },
+        "search_gmail_messages": { "eager": true },
+        "get_events": { "eager": true }
+      },
+      "url": "http://127.0.0.1:8800/gworkspace/mcp",
+      "headers": {
+        "Authorization": "Bearer <MCP_BEARER_TOKEN>"
+      }
+    }
+  }
+}

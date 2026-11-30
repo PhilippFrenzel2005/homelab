@@ -1,0 +1,27 @@
+{
+  "rule_id": "9b2f4c10-4111-4a22-9c33-000000000109",
+  "must_match": [
+    {
+      "Image": "C:\\Windows\\Temp\\SharpHound.exe",
+      "CommandLine": "SharpHound.exe -c All -d corp.soc.lab",
+      "User": "CORP\\jdoe"
+    },
+    {
+      "Image": "C:\\Windows\\System32\\cmd.exe",
+      "CommandLine": "cmd.exe /c net group \"Domain Admins\" /domain",
+      "User": "CORP\\jdoe"
+    }
+  ],
+  "must_ignore": [
+    {
+      "Image": "C:\\Windows\\System32\\nltest.exe",
+      "CommandLine": "nltest /dclist:corp.soc.lab",
+      "User": "SYSTEM"
+    },
+    {
+      "Image": "C:\\Windows\\System32\\whoami.exe",
+      "CommandLine": "whoami",
+      "User": "CORP\\jdoe"
+    }
+  ]
+}

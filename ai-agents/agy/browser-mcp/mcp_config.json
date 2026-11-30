@@ -1,0 +1,42 @@
+{
+  "mcpServers": {
+    "browser-mcp": {
+      "tools": {
+        "browser_navigate": {
+          "eager": true
+        },
+        "browser_snapshot": {
+          "eager": true
+        },
+        "browser_click": {
+          "eager": true
+        },
+        "browser_type": {
+          "eager": true
+        },
+        "browser_fill_form": {
+          "eager": true
+        },
+        "browser_take_screenshot": {
+          "eager": true
+        },
+        "browser_tabs": {
+          "eager": true
+        },
+        "browser_console_messages": {
+          "eager": true
+        },
+        "browser_network_requests": {
+          "eager": true
+        },
+        "browser_wait_for": {
+          "eager": true
+        }
+      },
+      "url": "http://127.0.0.1:8800/browser/mcp",
+      "headers": {
+        "Authorization": "Bearer <MCP_BEARER_TOKEN>"
+      }
+    }
+  }
+}

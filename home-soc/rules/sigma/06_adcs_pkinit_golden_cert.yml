@@ -1,0 +1,28 @@
+title: AD CS PKINIT Certificate TGT Request for Privileged Account
+id: 9b2f4c10-4111-4a22-9c33-000000000106
+status: experimental
+description: Detects Kerberos TGT requests using PKINIT certificate pre-authentication (PreAuthType 15/16) for privileged accounts, indicative of Golden Certificate or ESC1/ESC8 exploitation.
+level: critical
+tags:
+  - attack.credential_access
+  - attack.t1649
+  - attack.t1558
+logsource:
+  product: windows
+  service: security
+detection:
+  selection_pkinit:
+    EventID: 4768
+    PreAuthType:
+      - "15"
+      - "16"
+  selection_priv:
+    TargetUserName|contains:
+      - "admin"
+      - "svc_"
+      - "krbtgt"
+  filter_machine:
+    TargetUserName|endswith: "$"
+  condition: selection_pkinit and selection_priv and not filter_machine
+falsepositives:
+  - Legitimate smartcard / YubiKey PIV enrollment for domain administrators

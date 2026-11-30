@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<title>Homelab SOC Command Center (Tailscale Zero-Trust)</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; padding: 48px; max-width: 980px; margin: 0 auto; }
+  h1 { color: #38bdf8; margin-bottom: 8px; }
+  p.sub { color: #94a3b8; margin-bottom: 32px; }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; }
+  a.card { display: block; text-decoration: none; background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 20px; color: #f8fafc; transition: border-color 0.15s; }
+  a.card:hover { border-color: #38bdf8; }
+  .tag { font-size: 0.75rem; font-weight: 700; color: #4ade80; text-transform: uppercase; letter-spacing: 0.05em; }
+  h3 { margin: 8px 0 6px; color: #fff; }
+  p { margin: 0; color: #cbd5e1; font-size: 0.92rem; line-height: 1.45; }
+</style>
+</head>
+<body>
+  <h1>Homelab SOC Command Center</h1>
+  <p class="sub">100% Tailscale-Only Zero-Trust Surface (daybreak 100.81.76.81 &bull; eclipse 4-VM AD/eBPF Range)</p>
+  <div class="grid">
+    <a class="card" href="https://100.81.76.81:8443" target="_blank">
+      <span class="tag">SIEM &amp; XDR</span>
+      <h3>Wazuh Dashboard (:8443)</h3>
+      <p>MITRE ATT&amp;CK detections, compiled DaC Sigma rules, FIM, and OpenSearch hunting.</p>
+    </a>
+    <a class="card" href="http://100.81.76.81:8444" target="_blank">
+      <span class="tag">AI SOAR &amp; Cases</span>
+      <h3>Tracecat SOAR (:8444)</h3>
+      <p>Automated Tier-1 playbooks, case management, and containment approval gates.</p>
+    </a>
+    <a class="card" href="https://100.81.76.81:8889" target="_blank">
+      <span class="tag">Live EDR &amp; DFIR</span>
+      <h3>GRR Rapid Response GUI (:8889)</h3>
+      <p>Live VQL endpoint queries, process trees, NTFS/memory artifacts, and host quarantine.</p>
+    </a>
+    <a class="card" href="http://100.81.76.81:8445/guacamole/" target="_blank">
+      <span class="tag">Cyber Range Console</span>
+      <h3>Apache Guacamole HTML5 (:8445)</h3>
+      <p>Browser RDP &amp; SSH into win-dc01, win-ws01, lin-srv01, and purple-01.</p>
+    </a>
+    <a class="card" href="http://100.81.76.81:8446/healthz" target="_blank">
+      <span class="tag">Pluggable Neural Bus</span>
+      <h3>OCSF Detector Bus (:8446)</h3>
+      <p>4-lane provenance window assembler &amp; streaming verdict API for Build-By-Me Jev models.</p>
+    </a>
+  </div>
+</body>
+</html>

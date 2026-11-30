@@ -1,0 +1,1988 @@
+"""Live telemetry, DFIR & operations API for the Homelab SOC Command Center Dashboard."""
+
+from __future__ import annotations
+
+import base64
+import http.client
+import http.cookiejar
+import json
+import os
+import re
+import socket
+import ssl
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+ENV_PATH = Path("/srv/soc/.env")
+GRR_BASE_URL = os.environ.get("SOC_GRR_API_URL", "http://127.0.0.1:8899").rstrip("/")
+RANGECTL_BIN = "/root/homelab-soc/.venv/bin/rangectl"
+PURPLE_BIN = "/root/homelab-soc/.venv/bin/soc-purple"
+PURPLE_RUNS_JSONL = Path("/srv/soc/data/purple-runs.jsonl")
+SIGMA_DIR = Path("/root/homelab-soc/detections/sigma")
+GDRIVE_HUNT_DIR = Path("/srv/gdrive/hunt-reports")
+
+ALLOWED_PURPLE_CAMPAIGNS: dict[str, dict[str, str]] = {
+    "quick_smoke": {
+        "id": "quick_smoke",
+        "name": "Quick SOC Smoke (4 Techniques)",
+        "desc": "AD LDAP Recon, AD CS ESC8, WinRM Lateral, Linux Secret Exfil",
+    },
+    "ad_killchain_safe": {
+        "id": "ad_killchain_safe",
+        "name": "Nov-28 AD Kill-Chain Safe (5 Techniques)",
+        "desc": "LDAP Recon, AD CS ESC8, Kerberos KDC, WinRM Lateral, SMB ADMIN$",
+    },
+    "linux_ebpf_exfil": {
+        "id": "linux_ebpf_exfil",
+        "name": "Linux Exfil & Persistence (2 Techniques)",
+        "desc": "Linux .env Exfil Canary + Cron Persistence Canary on lin-srv01",
+    },
+    "full_soc_validation": {
+        "id": "full_soc_validation",
+        "name": "Full SOC ATT&CK Validation (7 Techniques)",
+        "desc": "All allowlisted AD, Network IDS, and Linux endpoint validations",
+    },
+}
+
+_PURPLE_RUN_LOCK = threading.Lock()
+_PURPLE_ACTIVE: dict[str, Any] = {"running": False, "campaign_id": "", "started_at": "", "last_error": ""}
+
+CACHE_TTL_SEC = 8.0
+OPS_CACHE_TTL_SEC = 15.0
+HOSTS_CACHE_TTL_SEC = 25.0
+
+_CACHE_LOCK = threading.Lock()
+_CACHE_DATA: dict[str, Any] = {}
+_CACHE_TS = 0.0
+
+_OPS_CACHE_LOCK = threading.Lock()
+_OPS_CACHE_DATA: dict[str, Any] = {}
+_OPS_CACHE_TS = 0.0
+
+_HOSTS_CACHE_LOCK = threading.Lock()
+_HOSTS_CACHE_DATA: list[dict[str, Any]] = []
+_HOSTS_CACHE_TS = 0.0
+
+_INSECURE_SSL = ssl.create_default_context()
+_INSECURE_SSL.check_hostname = False
+_INSECURE_SSL.verify_mode = ssl.CERT_NONE
+
+ALLOWED_GRR_FLOWS: frozenset[str] = frozenset(
+    {
+        "ListProcesses",
+        "Netstat",
+        "Interrogate",
+        "CollectDistroInfo",
+        "CollectHardwareInfo",
+        "CollectInstalledSoftware",
+        "ListRunningServices",
+        "ListNamedPipesFlow",
+    }
+)
+_GRR_CLIENT_ID_RE = re.compile(r"^C\.[0-9a-fA-F]{16}$")
+_GRR_FLOW_ID_RE = re.compile(r"^[0-9a-fA-F]{8,32}$")
+
+MITRE_TACTIC_ORDER: list[str] = [
+    "Initial Access",
+    "Execution",
+    "Persistence",
+    "Privilege Escalation",
+    "Defense Evasion",
+    "Credential Access",
+    "Discovery",
+    "Lateral Movement",
+    "Collection",
+    "Command and Control",
+    "Exfiltration",
+    "Impact",
+]
+
+RANGE_VMS: list[dict[str, str]] = [
+    {
+        "name": "win-dc01",
+        "ip": "10.66.66.10",
+        "os": "Windows Server",
+        "role": "AD Domain Controller (corp.soc.lab)",
+        "protocol": "RDP",
+        "guac_url": "https://range.frenzel.lol/guacamole/#/client/MQBjAHBvc3RncmVzcWw",
+    },
+    {
+        "name": "win-ws01",
+        "ip": "10.66.66.11",
+        "os": "Windows 11 / Server",
+        "role": "Domain Workstation",
+        "protocol": "RDP",
+        "guac_url": "https://range.frenzel.lol/guacamole/#/client/MgBjAHBvc3RncmVzcWw",
+    },
+    {
+        "name": "lin-srv01",
+        "ip": "10.66.66.12",
+        "os": "Ubuntu 24.04",
+        "role": "Linux eBPF / App Target",
+        "protocol": "SSH",
+        "guac_url": "https://range.frenzel.lol/guacamole/#/client/MwBjAHBvc3RncmVzcWw",
+    },
+    {
+        "name": "purple-01",
+        "ip": "10.66.66.50",
+        "os": "Ubuntu 24.04",
+        "role": "Purple-Team / Adversary Box",
+        "protocol": "SSH",
+        "guac_url": "https://range.frenzel.lol/guacamole/#/client/NABjAHBvc3RncmVzcWw",
+    },
+]
+
+
+def _load_env() -> dict[str, str]:
+    env: dict[str, str] = {}
+    if ENV_PATH.exists():
+        for raw in ENV_PATH.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            env[k.strip()] = v.strip().strip('"').strip("'")
+    return env
+
+
+def _strip_grr_xssi(body: str) -> dict[str, Any]:
+    raw = body.lstrip()
+    if raw.startswith(")]}'"):
+        raw = raw.split("\n", 1)[1] if "\n" in raw else ""
+    if not raw.strip():
+        return {}
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {"data": parsed}
+    except (ValueError, TypeError):
+        return {}
+
+
+def _us_to_iso(raw_us: Any) -> str:
+    try:
+        val = int(raw_us)
+        if val <= 0:
+            return ""
+        return datetime.fromtimestamp(val / 1_000_000.0, tz=UTC).isoformat()
+    except (ValueError, TypeError, OSError):
+        return ""
+
+
+def _http_get(
+    url: str,
+    *,
+    timeout: float = 3.0,
+    basic_auth: tuple[str, str] | None = None,
+    headers: dict[str, str] | None = None,
+    insecure: bool = False,
+    max_bytes: int = 524288,
+) -> tuple[int, str]:
+    req = urllib.request.Request(url, method="GET")
+    if basic_auth:
+        tok = base64.b64encode(f"{basic_auth[0]}:{basic_auth[1]}".encode()).decode()
+        req.add_header("Authorization", f"Basic {tok}")
+    if headers:
+        for k, v in headers.items():
+            req.add_header(k, v)
+    ctx = _INSECURE_SSL if insecure else None
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+            return resp.status, resp.read(max_bytes).decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read(65536).decode("utf-8", errors="replace")
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return 0, ""
+
+
+def _http_post_json(
+    url: str,
+    payload: dict[str, Any],
+    *,
+    timeout: float = 4.0,
+    headers: dict[str, str] | None = None,
+    max_bytes: int = 524288,
+) -> tuple[int, str]:
+    hdrs = {"Content-Type": "application/json"}
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=hdrs,
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read(max_bytes).decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read(65536).decode("utf-8", errors="replace")
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return 0, ""
+
+
+def _elastic_headers(env: dict[str, str]) -> dict[str, str]:
+    api_key = env.get("ELASTIC_API_KEY", "")
+    if not api_key:
+        return {}
+    return {"Authorization": f"ApiKey {api_key}", "kbn-xsrf": "true"}
+
+
+def _check_elastic(env: dict[str, str]) -> dict[str, Any]:
+    out: dict[str, Any] = {"ok": False, "alerts_count": 0, "rules_count": 0, "ecs_docs": 0}
+    headers = _elastic_headers(env)
+    if not headers:
+        return out
+
+    code, body = _http_get("http://192.168.178.130:9200/_cluster/health", headers=headers)
+    if code == 200 and ('"green"' in body or '"yellow"' in body):
+        out["ok"] = True
+
+    c_alerts, b_alerts = _http_get("http://192.168.178.130:9200/.alerts-security.alerts-default/_count", headers=headers)
+    if c_alerts == 200:
+        try:
+            out["alerts_count"] = int(json.loads(b_alerts).get("count", 0))
+        except (ValueError, TypeError):
+            out["alerts_count"] = 0
+
+    c_docs, b_docs = _http_get("http://192.168.178.130:9200/logs-*/_count", headers=headers)
+    if c_docs == 200:
+        try:
+            out["ecs_docs"] = int(json.loads(b_docs).get("count", 0))
+        except (ValueError, TypeError):
+            out["ecs_docs"] = 0
+
+    c_rules, b_rules = _http_get("http://127.0.0.1:5601/api/detection_engine/rules/_find?per_page=1", headers=headers)
+    if c_rules == 200:
+        try:
+            out["rules_count"] = int(json.loads(b_rules).get("total", 0))
+        except (ValueError, TypeError):
+            out["rules_count"] = 0
+    return out
+
+
+def _check_nocobase(env: dict[str, str]) -> dict[str, Any]:
+    out: dict[str, Any] = {"ok": False, "cases_count": 0, "alerts_count": 0, "runs_count": 0}
+    code, body = _http_get("http://127.0.0.1:13000/api/app:getInfo", timeout=2.5)
+    if code != 200 or '"version"' not in body:
+        return out
+    out["ok"] = True
+    api_key = env.get("NOCOBASE_API_KEY", "")
+    if not api_key:
+        return out
+    headers = {"Authorization": f"Bearer {api_key}", "X-Role": "root"}
+    for key, col in (("cases_count", "soc_cases"), ("alerts_count", "soc_alerts"), ("runs_count", "soc_automation_runs")):
+        req = urllib.request.Request(f"http://127.0.0.1:13000/api/{col}:list?pageSize=1", headers=headers, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=2.5) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                out[key] = int((data.get("meta") or {}).get("count", 0))
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError, TypeError):
+            pass
+    return out
+
+
+def _check_n8n(env: dict[str, str]) -> dict[str, Any]:
+    out: dict[str, Any] = {"ok": False, "active_workflows": 0, "total_workflows": 0}
+    code, body = _http_get("http://127.0.0.1:5678/healthz", timeout=2.5)
+    if code != 200 or '"ok"' not in body:
+        return out
+    out["ok"] = True
+    api_key = env.get("N8N_API_KEY", "")
+    if api_key:
+        req = urllib.request.Request(
+            "http://127.0.0.1:5678/api/v1/workflows?limit=50",
+            headers={"X-N8N-API-KEY": api_key},
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=2.5) as resp:
+                wfs = json.loads(resp.read().decode("utf-8")).get("data", [])
+                out["total_workflows"] = len(wfs)
+                out["active_workflows"] = sum(1 for w in wfs if w.get("active"))
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError, TypeError):
+            pass
+    return out
+
+
+def _check_grr() -> dict[str, Any]:
+    out: dict[str, Any] = {"ok": False, "clients_count": 0, "engine": "grr"}
+    code, body = _http_get(f"{GRR_BASE_URL}/api/v2/clients?query=.", timeout=2.5)
+    if code == 200:
+        out["ok"] = True
+        data = _strip_grr_xssi(body)
+        out["clients_count"] = len(data.get("items") or [])
+        return out
+    code_root, _ = _http_get(f"{GRR_BASE_URL}/", timeout=2.5)
+    out["ok"] = code_root in (200, 302, 307, 401)
+    return out
+
+
+def _check_code() -> dict[str, Any]:
+    code, body = _http_get("http://100.81.76.81:8451/healthz", timeout=2.5)
+    if code == 200:
+        try:
+            data = json.loads(body)
+            st = str(data.get("status") or "ok")
+            return {"ok": st in ("alive", "expired", "ok"), "status": "active" if st == "alive" else "online"}
+        except (ValueError, TypeError):
+            return {"ok": True, "status": "online"}
+    code_root, _ = _http_get("http://100.81.76.81:8451/", timeout=2.5)
+    ok = code_root in (200, 302, 307, 401)
+    return {"ok": ok, "status": "online" if ok else "offline"}
+
+
+def _check_guacamole() -> dict[str, Any]:
+    code, _ = _http_get("http://192.168.178.130:8085/guacamole/", timeout=2.5)
+    return {"ok": code == 200}
+
+
+def _check_beszel() -> dict[str, Any]:
+    code, _ = _http_get("http://127.0.0.1:8090/api/health", timeout=2.0)
+    return {"ok": code == 200}
+
+
+def _check_chat() -> dict[str, Any]:
+    code, _ = _http_get("http://127.0.0.1:8450/health", timeout=2.0)
+    return {"ok": code == 200}
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        return None
+
+
+class _VectrHTTPSConnection(http.client.HTTPSConnection):
+    def connect(self) -> None:
+        sock = socket.create_connection(("127.0.0.1", 8462), self.timeout)
+        self.sock = self._context.wrap_socket(sock, server_hostname="vectr.frenzel.lol")
+
+
+class _VectrHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(_VectrHTTPSConnection, req, context=self._context)
+
+
+def _check_arkime() -> dict[str, Any]:
+    code, _ = _http_get(
+        "http://192.168.178.130:8005/",
+        timeout=2.5,
+        headers={"Remote-User": "philipp"},
+    )
+    return {"ok": code in (200, 302)}
+
+
+def _check_opencti() -> dict[str, Any]:
+    code, _ = _http_get("http://127.0.0.1:8463/", timeout=2.5)
+    return {"ok": code == 200}
+
+
+def _check_bloodhound() -> dict[str, Any]:
+    code, _ = _http_get("http://127.0.0.1:8460/ui/", timeout=2.5)
+    return {"ok": code == 200}
+
+
+def _check_caldera() -> dict[str, Any]:
+    code, _ = _http_get("http://127.0.0.1:8461/", timeout=2.5)
+    return {"ok": code in (200, 302)}
+
+
+def _check_cape() -> dict[str, Any]:
+    code, _ = _http_get("http://192.168.178.130:8000/", timeout=2.5)
+    return {"ok": code in (200, 302)}
+
+
+def _check_colab_train() -> dict[str, Any]:
+    code, _ = _http_get("http://127.0.0.1:8467/healthz", timeout=2.0)
+    return {"ok": code == 200}
+
+
+def _check_vectr() -> dict[str, Any]:
+    try:
+        conn = _VectrHTTPSConnection("vectr.frenzel.lol", 8462, timeout=2.5, context=_INSECURE_SSL)
+        conn.request("GET", "/", headers={"Host": "vectr.frenzel.lol"})
+        resp = conn.getresponse()
+        resp.read(256)
+        code = resp.status
+        conn.close()
+        return {"ok": code in (200, 302, 303)}
+    except (OSError, http.client.HTTPException):
+        return {"ok": False}
+
+
+def _systemd_active(unit: str) -> bool:
+    try:
+        p = subprocess.run(
+            ["systemctl", "is-active", unit],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+        return p.stdout.strip() == "active"
+    except (subprocess.SubprocessError, OSError):
+        return False
+
+
+def _fetch_ingestion_ops(env: dict[str, str]) -> dict[str, Any]:
+    """Collect per-host Elastic (24h) vs ClickHouse OCSF ingestion parity and pipeline daemon states."""
+    es_by_host: dict[str, int] = {}
+    headers = _elastic_headers(env)
+    if headers:
+        code, body = _http_post_json(
+            "http://192.168.178.130:9200/logs-*/_search",
+            {
+                "size": 0,
+                "query": {"range": {"@timestamp": {"gte": "now-24h"}}},
+                "aggs": {"by_host": {"terms": {"field": "host.name", "size": 15}}},
+            },
+            headers=headers,
+            timeout=3.5,
+        )
+        if code == 200:
+            try:
+                for b in json.loads(body).get("aggregations", {}).get("by_host", {}).get("buckets", []):
+                    es_by_host[str(b.get("key", ""))] = int(b.get("doc_count", 0))
+            except ValueError:
+                pass
+
+    ch_by_host: dict[str, dict[str, Any]] = {}
+    ch_pw = env.get("CLICKHOUSE_READER_PASSWORD", "")
+    q = urllib.parse.quote(
+        "SELECT host_name, count() AS rows, toString(max(time_dt)) AS latest "
+        "FROM soc.ocsf_events GROUP BY host_name FORMAT JSON"
+    )
+    cc, cb = _http_get(
+        f"http://192.168.178.130:8123/?query={q}",
+        timeout=3.5,
+        basic_auth=("soc_reader", ch_pw) if ch_pw else None,
+    )
+    if cc == 200:
+        try:
+            for r in json.loads(cb).get("data") or []:
+                h = str(r.get("host_name") or "")
+                if h:
+                    ch_by_host[h] = {"rows": int(r.get("rows", 0)), "latest": str(r.get("latest") or "")}
+        except ValueError:
+            pass
+
+    tracked_hosts = ["win-dc01", "win-ws01", "lin-srv01", "br-soc-range", "daybreak"]
+    host_rows = []
+    for h in tracked_hosts:
+        es_24h = es_by_host.get(h, 0)
+        ch_info = ch_by_host.get(h, {"rows": 0, "latest": ""})
+        synced = ch_info["rows"] > 0 and (es_24h > 0 or h == "daybreak")
+        host_rows.append(
+            {
+                "host": h,
+                "elastic_24h": es_24h,
+                "clickhouse_rows": ch_info["rows"],
+                "clickhouse_latest": ch_info["latest"],
+                "status": "synced" if synced else ("elastic_only" if es_24h > 0 else "idle"),
+            }
+        )
+
+    tetragon_ok = False
+    tq = urllib.parse.quote("SELECT count() AS c FROM soc.ocsf_events WHERE event_code = 'tetragon' FORMAT JSON")
+    tc, tb = _http_get(
+        f"http://192.168.178.130:8123/?query={tq}",
+        timeout=2.5,
+        basic_auth=("soc_reader", ch_pw) if ch_pw else None,
+    )
+    if tc == 200:
+        try:
+            tetragon_ok = int((json.loads(tb).get("data") or [{}])[0].get("c", 0)) > 0
+        except (ValueError, IndexError, TypeError):
+            tetragon_ok = False
+
+    pipelines = [
+        {"name": "Elastic -> ClickHouse OCSF Bridge", "unit": "elastic-to-ocsf.service", "ok": _systemd_active("elastic-to-ocsf.service")},
+        {"name": "Elastic -> n8n SOAR Forwarder", "unit": "elastic-to-n8n.service", "ok": _systemd_active("elastic-to-n8n.service")},
+        {"name": "OCSF Detector Bus", "unit": "soc-detector-bus.service", "ok": _systemd_active("soc-detector-bus.service")},
+        {"name": "Cilium Tetragon eBPF (lin-srv01)", "unit": "tetragon.service", "ok": tetragon_ok},
+        {"name": "20 TiB Drive Mount", "unit": "rclone-gdrive-soc.service", "ok": _systemd_active("rclone-gdrive-soc.service")},
+    ]
+    return {"hosts": host_rows, "pipelines": pipelines}
+
+
+def _check_detector_bus() -> dict[str, Any]:
+    code, body = _http_get("http://127.0.0.1:8905/healthz", timeout=2.5)
+    if code == 200:
+        try:
+            data = json.loads(body)
+            return {
+                "ok": data.get("status") == "ok",
+                "registered_plugins": data.get("registered_plugins", []),
+                "recent_verdicts": int(data.get("recent_verdicts", 0)),
+            }
+        except (ValueError, TypeError):
+            return {"ok": False, "registered_plugins": [], "recent_verdicts": 0}
+    return {"ok": False, "registered_plugins": [], "recent_verdicts": 0}
+
+
+def _check_clickhouse(env: dict[str, str]) -> dict[str, Any]:
+    pw = env.get("CLICKHOUSE_READER_PASSWORD", "")
+    query = urllib.parse.quote(
+        "SELECT (SELECT count() FROM soc.ocsf_events) AS ev, "
+        "(SELECT count() FROM soc.detector_verdicts) AS verd FORMAT JSON"
+    )
+    code, body = _http_get(
+        f"http://192.168.178.130:8123/?query={query}",
+        timeout=3.0,
+        basic_auth=("soc_reader", pw) if pw else None,
+    )
+    if code == 200:
+        try:
+            row = json.loads(body)["data"][0]
+            return {
+                "ok": True,
+                "ocsf_events": int(row["ev"]),
+                "detector_verdicts": int(row["verd"]),
+            }
+        except (ValueError, KeyError, IndexError, TypeError):
+            return {"ok": False, "ocsf_events": 0, "detector_verdicts": 0}
+    return {"ok": False, "ocsf_events": 0, "detector_verdicts": 0}
+
+
+def _check_gdrive() -> dict[str, Any]:
+    p = Path("/srv/gdrive")
+    try:
+        if p.exists() and os.path.ismount(str(p)):
+            st = os.statvfs(str(p))
+            total_tb = round((st.f_blocks * st.f_frsize) / (1024**4), 2)
+            free_tb = round((st.f_bavail * st.f_frsize) / (1024**4), 2)
+            used_tb = round(max(0.0, total_tb - free_tb), 2)
+            return {"ok": True, "total_tb": total_tb, "free_tb": free_tb, "used_tb": used_tb}
+    except OSError:
+        return {"ok": False, "total_tb": 0.0, "free_tb": 0.0, "used_tb": 0.0}
+    return {"ok": False, "total_tb": 0.0, "free_tb": 0.0, "used_tb": 0.0}
+
+
+def _check_range_eclipse() -> dict[str, Any]:
+    vm_states: dict[str, str] = {}
+    mode = "unknown"
+    try:
+        cmd = (
+            "virsh list --all | awk 'NR>2 && NF>=3 {name=$2; $1=$2=\"\"; gsub(/^ +/, \"\", $0); print \"VM=\"name\":\"$0}'; "
+            "nft list table inet soc_range 2>/dev/null | grep -q 'oifname \"eno1\" accept' && echo 'MODE=nat' || echo 'MODE=airgap'"
+        )
+        proc = subprocess.run(
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "root@192.168.178.130", cmd],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if proc.returncode == 0:
+            for ln in proc.stdout.splitlines():
+                if ln.startswith("VM=") and ":" in ln:
+                    name, st = ln[3:].split(":", 1)
+                    vm_states[name.strip()] = st.strip()
+                elif ln.startswith("MODE="):
+                    mode = ln.split("=", 1)[1].strip()
+    except (subprocess.SubprocessError, OSError):
+        mode = "unknown"
+
+    vms = []
+    for vm in RANGE_VMS:
+        entry = dict(vm)
+        entry["state"] = vm_states.get(vm["name"], "unknown")
+        vms.append(entry)
+    running = sum(1 for v in vms if v["state"] == "running")
+    return {"mode": mode, "running": running, "total": len(vms), "vms": vms}
+
+
+# ---------------------------------------------------------------------------
+# Rich SOC Operations Telemetry Collectors (/api/ops)
+# ---------------------------------------------------------------------------
+
+
+def _extract_alert_mitre(src: dict[str, Any]) -> tuple[list[str], list[str]]:
+    tactics: list[str] = []
+    techniques: list[str] = []
+    threats = (
+        src.get("kibana.alert.rule.threat")
+        or (src.get("kibana") or {}).get("alert", {}).get("rule", {}).get("threat")
+        or []
+    )
+    if not isinstance(threats, list):
+        return tactics, techniques
+    for item in threats:
+        if not isinstance(item, dict):
+            continue
+        tac = item.get("tactic") or {}
+        if isinstance(tac, dict) and tac.get("name"):
+            t = str(tac["name"])
+            if t not in tactics:
+                tactics.append(t)
+        for tech in item.get("technique") or []:
+            if isinstance(tech, dict) and tech.get("id"):
+                tid = str(tech["id"])
+                if tid not in techniques:
+                    techniques.append(tid)
+    return tactics, techniques
+
+
+def _fetch_elastic_alerts_ops(env: dict[str, str]) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "total": 0,
+        "by_severity": {"critical": 0, "high": 0, "medium": 0, "low": 0},
+        "by_rule": [],
+        "hourly_24h": [],
+        "recent": [],
+    }
+    headers = _elastic_headers(env)
+    if not headers:
+        return out
+
+    query = {
+        "size": 25,
+        "sort": [{"@timestamp": {"order": "desc"}}],
+        "_source": [
+            "@timestamp",
+            "host.name",
+            "message",
+            "source.ip",
+            "destination.ip",
+            "destination.port",
+            "kibana.alert.rule.name",
+            "kibana.alert.severity",
+            "kibana.alert.risk_score",
+            "kibana.alert.workflow_status",
+            "kibana.alert.url",
+            "kibana.alert.rule.threat",
+            "file.path",
+            "suricata.eve.alert.signature",
+        ],
+        "aggs": {
+            "by_severity": {"terms": {"field": "kibana.alert.severity", "size": 10}},
+            "by_rule": {"terms": {"field": "kibana.alert.rule.name", "size": 10}},
+            "last_24h": {
+                "filter": {"range": {"@timestamp": {"gte": "now-24h"}}},
+                "aggs": {
+                    "hourly": {
+                        "date_histogram": {
+                            "field": "@timestamp",
+                            "fixed_interval": "1h",
+                            "min_doc_count": 0,
+                            "extended_bounds": {"min": "now-23h/h", "max": "now/h"},
+                        }
+                    }
+                },
+            },
+        },
+    }
+    code, body = _http_post_json(
+        "http://192.168.178.130:9200/.alerts-security.alerts-default/_search",
+        query,
+        headers=headers,
+        timeout=4.0,
+    )
+    if code != 200:
+        return out
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return out
+
+    hits_obj = data.get("hits") or {}
+    total_val = hits_obj.get("total", 0)
+    out["total"] = int(total_val.get("value", 0)) if isinstance(total_val, dict) else int(total_val or 0)
+
+    aggs = data.get("aggregations") or {}
+    for b in (aggs.get("by_severity") or {}).get("buckets") or []:
+        k = str(b.get("key", "")).lower()
+        if k in out["by_severity"]:
+            out["by_severity"][k] = int(b.get("doc_count", 0))
+
+    out["by_rule"] = [
+        {"rule": str(b.get("key", "")), "count": int(b.get("doc_count", 0))}
+        for b in (aggs.get("by_rule") or {}).get("buckets") or []
+    ]
+
+    hourly_buckets = ((aggs.get("last_24h") or {}).get("hourly") or {}).get("buckets") or []
+    out["hourly_24h"] = [
+        {"ts": str(b.get("key_as_string", "")), "count": int(b.get("doc_count", 0))}
+        for b in hourly_buckets
+    ]
+
+    recent = []
+    for h in hits_obj.get("hits") or []:
+        src = h.get("_source") or {}
+        doc_id = str(h.get("_id", ""))
+        idx = str(h.get("_index", ".internal.alerts-security.alerts-default-000001"))
+        ka = (src.get("kibana") or {}).get("alert") or {}
+        rule_name = str(
+            src.get("kibana.alert.rule.name")
+            or (ka.get("rule") or {}).get("name")
+            or "Elastic Security Alert"
+        )
+        sev = str(src.get("kibana.alert.severity") or ka.get("severity") or "medium").lower()
+        risk = int(src.get("kibana.alert.risk_score") or ka.get("risk_score") or 50)
+        wf_status = str(src.get("kibana.alert.workflow_status") or ka.get("workflow_status") or "open")
+        host_name = str((src.get("host") or {}).get("name") or "unknown")
+        tactics, techniques = _extract_alert_mitre(src)
+        kibana_url = str(
+            src.get("kibana.alert.url")
+            or ka.get("url")
+            or (
+                "https://elastic.frenzel.lol/app/security/alerts"
+                f"?flyout=(preview:!(),right:(id:document-details-right,params:(id:'{doc_id}',indexName:{idx},scopeId:alerts-page)))"
+            )
+        )
+        msg = str(
+            (src.get("suricata") or {}).get("eve", {}).get("alert", {}).get("signature")
+            or (src.get("file") or {}).get("path")
+            or src.get("message")
+            or ""
+        )[:220]
+        recent.append(
+            {
+                "id": doc_id,
+                "timestamp": str(src.get("@timestamp") or ""),
+                "rule_name": rule_name,
+                "severity": sev,
+                "risk_score": risk,
+                "host_name": host_name,
+                "workflow_status": wf_status,
+                "mitre_techniques": techniques,
+                "mitre_tactics": tactics,
+                "message": msg,
+                "kibana_url": kibana_url,
+            }
+        )
+    out["recent"] = recent
+    return out
+
+
+def build_mitre_coverage(
+    kibana_rules: list[dict[str, Any]],
+    verified_techniques: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Build MITRE ATT&CK tactic/technique coverage matrix enriched with PurpleForge BAS validation."""
+    verified_map = verified_techniques or {}
+    tactic_map: dict[str, dict[str, dict[str, Any]]] = {t: {} for t in MITRE_TACTIC_ORDER}
+    unmapped_rules: list[str] = []
+
+    def _lookup_validation(tid: str) -> dict[str, Any] | None:
+        if tid in verified_map:
+            return verified_map[tid]
+        # Match parent technique (e.g. T1021 matches T1021.006 if sub-technique verified)
+        prefix = f"{tid}."
+        matches = [v for k, v in verified_map.items() if k.startswith(prefix)]
+        if not matches:
+            return None
+        for pref_status in ("detected", "telemetry_only", "missed"):
+            hit = next((m for m in matches if m.get("status") == pref_status), None)
+            if hit:
+                return hit
+        return matches[0]
+
+    for rule in kibana_rules:
+        rname = str(rule.get("name") or rule.get("rule_id") or "unnamed")
+        sev = str(rule.get("severity") or "medium").lower()
+        threats = rule.get("threat") or []
+        matched_any = False
+        if isinstance(threats, list):
+            for th in threats:
+                if not isinstance(th, dict):
+                    continue
+                tac_name = str((th.get("tactic") or {}).get("name") or "").strip()
+                if not tac_name:
+                    continue
+                bucket = tactic_map.setdefault(tac_name, {})
+                techs = th.get("technique") or []
+                if not techs:
+                    tid = f"{tac_name[:3].upper()}-GEN"
+                    entry = bucket.setdefault(tid, {"id": tid, "name": tac_name, "rules": [], "max_severity": sev})
+                    if rname not in entry["rules"]:
+                        entry["rules"].append(rname)
+                    matched_any = True
+                for tech in techs:
+                    if not isinstance(tech, dict) or not tech.get("id"):
+                        continue
+                    tid = str(tech["id"])
+                    tname = str(tech.get("name") or tid)
+                    entry = bucket.setdefault(tid, {"id": tid, "name": tname, "rules": [], "max_severity": sev})
+                    if rname not in entry["rules"]:
+                        entry["rules"].append(rname)
+                    matched_any = True
+                    for sub in tech.get("subtechnique") or []:
+                        if isinstance(sub, dict) and sub.get("id"):
+                            sid = str(sub["id"])
+                            sname = str(sub.get("name") or sid)
+                            sentry = bucket.setdefault(sid, {"id": sid, "name": sname, "rules": [], "max_severity": sev})
+                            if rname not in sentry["rules"]:
+                                sentry["rules"].append(rname)
+        if not matched_any:
+            unmapped_rules.append(rname)
+
+    columns = []
+    total_techniques: set[str] = set()
+    verified_count = 0
+    for tac in MITRE_TACTIC_ORDER:
+        tech_list = sorted(tactic_map.get(tac, {}).values(), key=lambda x: (-len(x["rules"]), x["id"]))
+        rendered_techs = []
+        for t in tech_list:
+            total_techniques.add(t["id"])
+            val = _lookup_validation(t["id"])
+            v_status = "untested"
+            v_mttd = None
+            v_tested = ""
+            if val:
+                raw_st = str(val.get("status") or "")
+                if raw_st == "detected":
+                    v_status = "verified"
+                    verified_count += 1
+                elif raw_st == "telemetry_only":
+                    v_status = "telemetry_only"
+                elif raw_st == "missed":
+                    v_status = "missed"
+                v_mttd = val.get("mttd_sec")
+                v_tested = str(val.get("last_tested") or "")
+            rendered_techs.append(
+                {
+                    "id": t["id"],
+                    "name": t["name"],
+                    "rules_count": len(t["rules"]),
+                    "rules": t["rules"],
+                    "max_severity": t["max_severity"],
+                    "validation_status": v_status,
+                    "last_mttd_sec": v_mttd,
+                    "last_tested": v_tested,
+                }
+            )
+        columns.append({"tactic": tac, "techniques": rendered_techs})
+
+    sigma_files = sorted(p.name for p in SIGMA_DIR.glob("*.yml")) if SIGMA_DIR.is_dir() else []
+    return {
+        "enabled_rules_count": len(kibana_rules),
+        "covered_techniques_count": len(total_techniques),
+        "verified_techniques_count": verified_count,
+        "covered_tactics_count": sum(1 for c in columns if c["techniques"]),
+        "sigma_rules_count": len(sigma_files),
+        "unmapped_rules_count": len(unmapped_rules),
+        "tactics": columns,
+    }
+
+
+def _fetch_purple_ops() -> dict[str, Any]:
+    runs: list[dict[str, Any]] = []
+    try:
+        if PURPLE_RUNS_JSONL.exists():
+            lines = [ln.strip() for ln in PURPLE_RUNS_JSONL.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            for ln in reversed(lines[-12:]):
+                try:
+                    runs.append(json.loads(ln))
+                except ValueError:
+                    continue
+    except OSError:
+        runs = []
+
+    verified_techniques: dict[str, dict[str, Any]] = {}
+    for r in reversed(runs):
+        for s in r.get("steps") or []:
+            tid = str(s.get("technique_id") or "").upper()
+            if not tid:
+                continue
+            mttd = s.get("siem_mttd_sec")
+            if mttd is None:
+                mttd = s.get("bus_mttd_sec")
+            if mttd is None:
+                mttd = s.get("telemetry_mttd_sec")
+            verified_techniques[tid] = {
+                "status": s.get("status"),
+                "mttd_sec": mttd,
+                "last_tested": s.get("finished_at") or r.get("finished_at") or "",
+                "matched_rules": s.get("matched_rules") or [],
+                "target_host": s.get("target_host") or "",
+            }
+
+    with _PURPLE_RUN_LOCK:
+        active = dict(_PURPLE_ACTIVE)
+
+    return {
+        "active": active,
+        "latest_run": runs[0] if runs else None,
+        "recent_runs": runs[:8],
+        "verified_techniques": verified_techniques,
+        "campaigns": list(ALLOWED_PURPLE_CAMPAIGNS.values()),
+    }
+
+
+def start_purple_campaign_async(campaign_id: str) -> tuple[int, dict[str, Any]]:
+    cid = campaign_id.strip()
+    if cid not in ALLOWED_PURPLE_CAMPAIGNS:
+        return 400, {
+            "ok": False,
+            "error": f"Unknown campaign_id {cid!r}",
+            "allowed_campaigns": sorted(ALLOWED_PURPLE_CAMPAIGNS),
+        }
+
+    with _PURPLE_RUN_LOCK:
+        if _PURPLE_ACTIVE.get("running"):
+            return 409, {
+                "ok": False,
+                "error": f"Campaign {_PURPLE_ACTIVE.get('campaign_id')} is already running",
+                "active": dict(_PURPLE_ACTIVE),
+            }
+        _PURPLE_ACTIVE.update(
+            {
+                "running": True,
+                "campaign_id": cid,
+                "started_at": datetime.now(UTC).isoformat(),
+                "last_error": "",
+            }
+        )
+
+    def _worker() -> None:
+        err_msg = ""
+        try:
+            proc = subprocess.run(
+                [PURPLE_BIN, "run", "--campaign", cid],
+                capture_output=True,
+                text=True,
+                timeout=420,
+                check=False,
+            )
+            if proc.returncode != 0:
+                err_msg = (proc.stderr or proc.stdout or "soc-purple failed").strip()[:300]
+        except (subprocess.SubprocessError, OSError) as exc:
+            err_msg = str(exc)
+        finally:
+            with _PURPLE_RUN_LOCK:
+                _PURPLE_ACTIVE["running"] = False
+                _PURPLE_ACTIVE["last_error"] = err_msg
+            invalidate_caches()
+
+    threading.Thread(target=_worker, daemon=True).start()
+    invalidate_caches()
+    return 202, {"ok": True, "status": "running", "campaign_id": cid}
+
+
+def _fetch_mitre_ops(
+    env: dict[str, str],
+    verified_techniques: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    headers = _elastic_headers(env)
+    if not headers:
+        return build_mitre_coverage([], verified_techniques=verified_techniques)
+    code, body = _http_get(
+        "http://127.0.0.1:5601/api/detection_engine/rules/_find?per_page=100&filter=alert.attributes.enabled:true",
+        headers=headers,
+        timeout=4.0,
+        max_bytes=1048576,
+    )
+    if code != 200:
+        return build_mitre_coverage([], verified_techniques=verified_techniques)
+    try:
+        rules = json.loads(body).get("data") or []
+    except ValueError:
+        rules = []
+    return build_mitre_coverage(rules, verified_techniques=verified_techniques)
+
+
+def _fetch_fleet_agents(env: dict[str, str]) -> dict[str, dict[str, Any]]:
+    headers = _elastic_headers(env)
+    if not headers:
+        return {}
+    code, body = _http_get("http://127.0.0.1:5601/api/fleet/agents?perPage=30", headers=headers, timeout=3.5)
+    if code != 200:
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    try:
+        for item in json.loads(body).get("items") or []:
+            meta = item.get("local_metadata") or {}
+            host = str((meta.get("host") or {}).get("hostname") or "").lower()
+            short = host.split(".")[0] if host else ""
+            if short:
+                out[short] = {
+                    "status": str(item.get("status") or "unknown"),
+                    "os": str((meta.get("os") or {}).get("name") or ""),
+                    "last_checkin": str(item.get("last_checkin") or ""),
+                    "agent_id": str(item.get("id") or ""),
+                }
+    except ValueError:
+        pass
+    return out
+
+
+def _fetch_grr_clients_and_flows() -> dict[str, dict[str, Any]]:
+    code, body = _http_get(f"{GRR_BASE_URL}/api/v2/clients?query=.", timeout=3.5)
+    if code != 200:
+        return {}
+    items = _strip_grr_xssi(body).get("items") or []
+    now_us = int(time.time() * 1_000_000)
+    by_short: dict[str, dict[str, Any]] = {}
+
+    def _fetch_flows(cid: str) -> list[dict[str, Any]]:
+        fc, fb = _http_get(f"{GRR_BASE_URL}/api/v2/clients/{cid}/flows?count=5", timeout=2.5)
+        if fc != 200:
+            return []
+        flows = []
+        for f in _strip_grr_xssi(fb).get("items") or []:
+            fid = str(f.get("flowId") or "")
+            flows.append(
+                {
+                    "flow_id": fid,
+                    "name": str(f.get("name") or ""),
+                    "state": str(f.get("state") or "UNKNOWN"),
+                    "started_at": _us_to_iso(f.get("startedAt")),
+                    "last_active_at": _us_to_iso(f.get("lastActiveAt")),
+                    "ui_url": f"https://velo.frenzel.lol/v2/clients/{cid}/flows/{fid}",
+                }
+            )
+        return flows
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        flow_futures = {str(c.get("clientId") or ""): pool.submit(_fetch_flows, str(c.get("clientId") or "")) for c in items if c.get("clientId")}
+        for item in items:
+            cid = str(item.get("clientId") or "")
+            os_info = item.get("osInfo") or {}
+            fqdn = str(os_info.get("fqdn") or os_info.get("node") or "")
+            short = fqdn.lower().split(".")[0] if fqdn else cid.lower()
+            last_seen_us = int(item.get("lastSeenAt") or 0)
+            online = (now_us - last_seen_us) < 600_000_000 if last_seen_us else False
+            by_short[short] = {
+                "client_id": cid,
+                "fqdn": fqdn,
+                "system": str(os_info.get("system") or ""),
+                "release": str(os_info.get("release") or ""),
+                "last_seen": _us_to_iso(last_seen_us),
+                "online": online,
+                "ui_url": f"https://velo.frenzel.lol/v2/clients/{cid}",
+                "recent_flows": flow_futures[cid].result() if cid in flow_futures else [],
+            }
+    return by_short
+
+
+def _parse_host_probe_output(name: str, ip: str, output: str) -> dict[str, Any]:
+    metrics: dict[str, Any] = {
+        "name": name,
+        "ip": ip,
+        "ok": False,
+        "uptime": "offline",
+        "load_1m": 0.0,
+        "cpu_cores": 1,
+        "mem_used_gb": 0.0,
+        "mem_total_gb": 0.0,
+        "mem_pct": 0.0,
+        "disk_used_gb": 0.0,
+        "disk_total_gb": 0.0,
+        "disk_pct": 0.0,
+        "containers_running": 0,
+        "containers_total": 0,
+    }
+    kv: dict[str, str] = {}
+    for ln in output.splitlines():
+        if "=" in ln:
+            k, v = ln.split("=", 1)
+            kv[k.strip()] = v.strip()
+    if "LOAD" not in kv:
+        return metrics
+    metrics["ok"] = True
+    metrics["uptime"] = kv.get("UPTIME", "up")
+    try:
+        metrics["load_1m"] = round(float(kv.get("LOAD", "0").split()[0]), 2)
+    except (ValueError, IndexError):
+        pass
+    try:
+        metrics["cpu_cores"] = max(1, int(kv.get("CORES", "1")))
+    except ValueError:
+        pass
+    try:
+        m_tot, m_used = [float(x) for x in kv.get("MEM", "0 0").split()[:2]]
+        metrics["mem_total_gb"] = round(m_tot / 1024.0, 1)
+        metrics["mem_used_gb"] = round(m_used / 1024.0, 1)
+        metrics["mem_pct"] = round((m_used / m_tot) * 100.0, 1) if m_tot > 0 else 0.0
+    except (ValueError, IndexError):
+        pass
+    try:
+        d_tot, d_used, d_pct = kv.get("DISK", "0 0 0%").split()[:3]
+        metrics["disk_total_gb"] = round(float(d_tot) / 1024.0, 1)
+        metrics["disk_used_gb"] = round(float(d_used) / 1024.0, 1)
+        metrics["disk_pct"] = float(d_pct.rstrip("%"))
+    except (ValueError, IndexError):
+        pass
+    try:
+        c_run, c_tot = [int(x) for x in kv.get("DOCKER", "0 0").split()[:2]]
+        metrics["containers_running"] = c_run
+        metrics["containers_total"] = c_tot
+    except (ValueError, IndexError):
+        pass
+    return metrics
+
+
+_HOST_PROBE_SH = (
+    "echo LOAD=$(cut -d' ' -f1 /proc/loadavg); "
+    "echo CORES=$(nproc); "
+    "echo UPTIME=$(uptime -p | sed 's/^up //'); "
+    "echo MEM=$(free -m | awk '/^Mem:/{print $2, $3}'); "
+    "echo DISK=$(df -BM / | awk 'NR==2{gsub(/M/,\"\",$2); gsub(/M/,\"\",$3); print $2, $3, $5}'); "
+    "echo DOCKER=$(docker ps -q 2>/dev/null | wc -l) $(docker ps -aq 2>/dev/null | wc -l)"
+)
+
+
+def _probe_single_host(name: str, ip: str, ssh_target: str | None) -> dict[str, Any]:
+    cmd = ["bash", "-c", _HOST_PROBE_SH] if ssh_target is None else [
+        "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", ssh_target, _HOST_PROBE_SH
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=5, check=False)
+        if proc.returncode == 0:
+            return _parse_host_probe_output(name, ip, proc.stdout)
+    except (subprocess.SubprocessError, OSError):
+        pass
+    return _parse_host_probe_output(name, ip, "")
+
+
+def _collect_hosts_telemetry() -> list[dict[str, Any]]:
+    global _HOSTS_CACHE_DATA, _HOSTS_CACHE_TS
+    now = time.monotonic()
+    with _HOSTS_CACHE_LOCK:
+        if _HOSTS_CACHE_DATA and (now - _HOSTS_CACHE_TS) < HOSTS_CACHE_TTL_SEC:
+            return _HOSTS_CACHE_DATA
+    targets = [
+        ("daybreak", "100.81.76.81", None),
+        ("eclipse", "192.168.178.130", "root@192.168.178.130"),
+        ("jumphost-vps", "31.70.110.25", "jumphost-vps"),
+    ]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futs = [pool.submit(_probe_single_host, n, ip, ssh) for n, ip, ssh in targets]
+        res = [f.result() for f in futs]
+    with _HOSTS_CACHE_LOCK:
+        _HOSTS_CACHE_DATA = res
+        _HOSTS_CACHE_TS = time.monotonic()
+    return res
+
+
+def _fetch_recent_verdicts() -> list[dict[str, Any]]:
+    code, body = _http_get("http://127.0.0.1:8905/v1/verdicts?limit=12", timeout=2.5)
+    if code != 200:
+        return []
+    try:
+        return list(json.loads(body).get("verdicts") or [])
+    except ValueError:
+        return []
+
+
+def _fetch_yara_status() -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "active_state": "unknown",
+        "last_run": "",
+        "hits_count": None,
+        "yara_rules": None,
+        "feodo_ips": None,
+        "urlhaus_domains": None,
+    }
+    try:
+        p = subprocess.run(
+            [
+                "systemctl",
+                "show",
+                "soc-daily-yara-hunt.service",
+                "--property=ActiveState,ExecMainExitTimestamp",
+                "--no-pager",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        for ln in p.stdout.splitlines():
+            if ln.startswith("ActiveState="):
+                out["active_state"] = ln.split("=", 1)[1].strip()
+            elif ln.startswith("ExecMainExitTimestamp="):
+                out["last_run"] = ln.split("=", 1)[1].strip()
+    except (subprocess.SubprocessError, OSError):
+        pass
+
+    try:
+        j = subprocess.run(
+            ["journalctl", "-u", "soc-daily-yara-hunt.service", "-n", "25", "--no-pager", "-o", "cat"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        for ln in reversed(j.stdout.splitlines()):
+            ln = ln.strip()
+            if ln.startswith("{") and '"yara_rules"' in ln:
+                summary = json.loads(ln)
+                out["hits_count"] = summary.get("hits_count")
+                out["yara_rules"] = summary.get("yara_rules")
+                out["feodo_ips"] = summary.get("feodo_ips")
+                out["urlhaus_domains"] = summary.get("urlhaus_domains")
+                break
+    except (subprocess.SubprocessError, OSError, ValueError):
+        pass
+    return out
+
+
+def _collect_ops() -> dict[str, Any]:
+    env = _load_env()
+    purple = _fetch_purple_ops()
+    with ThreadPoolExecutor(max_workers=9) as pool:
+        f_alerts = pool.submit(_fetch_elastic_alerts_ops, env)
+        f_mitre = pool.submit(_fetch_mitre_ops, env, purple.get("verified_techniques"))
+        f_fleet = pool.submit(_fetch_fleet_agents, env)
+        f_grr = pool.submit(_fetch_grr_clients_and_flows)
+        f_range = pool.submit(_check_range_eclipse)
+        f_hosts = pool.submit(_collect_hosts_telemetry)
+        f_verdicts = pool.submit(_fetch_recent_verdicts)
+        f_yara = pool.submit(_fetch_yara_status)
+        f_ingest = pool.submit(_fetch_ingestion_ops, env)
+
+        fleet_map = f_fleet.result()
+        grr_map = f_grr.result()
+        range_info = f_range.result()
+
+        endpoints = []
+        for vm in range_info.get("vms") or []:
+            short = vm["name"].lower()
+            endpoints.append(
+                {
+                    **vm,
+                    "fleet": fleet_map.get(short) or {"status": "not_enrolled", "os": "", "last_checkin": ""},
+                    "grr": grr_map.get(short),
+                }
+            )
+
+        return {
+            "timestamp": datetime.now(UTC).isoformat(),
+            "alerts": f_alerts.result(),
+            "mitre": f_mitre.result(),
+            "purple": purple,
+            "ingestion": f_ingest.result(),
+            "endpoints": endpoints,
+            "range_mode": range_info.get("mode", "unknown"),
+            "hosts": f_hosts.result(),
+            "verdicts": f_verdicts.result(),
+            "yara": f_yara.result(),
+            "allowed_grr_flows": sorted(ALLOWED_GRR_FLOWS),
+        }
+
+
+def get_cached_ops(*, force: bool = False) -> dict[str, Any]:
+    global _OPS_CACHE_DATA, _OPS_CACHE_TS
+    now = time.monotonic()
+    if not force:
+        with _OPS_CACHE_LOCK:
+            if _OPS_CACHE_DATA and (now - _OPS_CACHE_TS) < OPS_CACHE_TTL_SEC:
+                return _OPS_CACHE_DATA
+    fresh = _collect_ops()
+    with _OPS_CACHE_LOCK:
+        _OPS_CACHE_DATA = fresh
+        _OPS_CACHE_TS = time.monotonic()
+    return fresh
+
+
+def invalidate_caches() -> None:
+    global _CACHE_TS, _OPS_CACHE_TS
+    with _CACHE_LOCK:
+        _CACHE_TS = 0.0
+    with _OPS_CACHE_LOCK:
+        _OPS_CACHE_TS = 0.0
+
+
+# ---------------------------------------------------------------------------
+# GRR Rapid Response Interactive Triage Helpers
+# ---------------------------------------------------------------------------
+
+
+def start_grr_triage_flow(client_id: str, flow_name: str) -> tuple[int, dict[str, Any]]:
+    cid = client_id.strip()
+    fname = flow_name.strip()
+    if not _GRR_CLIENT_ID_RE.match(cid):
+        return 400, {"ok": False, "error": f"Invalid GRR client_id: {cid!r}"}
+    if fname not in ALLOWED_GRR_FLOWS:
+        return 403, {
+            "ok": False,
+            "error": f"Flow {fname!r} is not in the read-only DFIR allowlist",
+            "allowed_flows": sorted(ALLOWED_GRR_FLOWS),
+        }
+
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    try:
+        with opener.open(f"{GRR_BASE_URL}/api/v2/clients?query=.", timeout=5.0) as resp:
+            resp.read(4096)
+        csrf = next((c.value for c in jar if c.name == "csrftoken"), "")
+        req = urllib.request.Request(
+            f"{GRR_BASE_URL}/api/v2/clients/{cid}/flows",
+            data=json.dumps({"flow": {"name": fname}}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-CSRFToken": csrf},
+            method="POST",
+        )
+        with opener.open(req, timeout=8.0) as resp:
+            flow = _strip_grr_xssi(resp.read(262144).decode("utf-8", errors="replace"))
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return 502, {"ok": False, "error": f"GRR API request failed: {exc}"}
+
+    fid = str(flow.get("flowId") or "")
+    invalidate_caches()
+    return 200, {
+        "ok": bool(fid),
+        "client_id": cid,
+        "flow_id": fid,
+        "flow_name": str(flow.get("name") or fname),
+        "state": str(flow.get("state") or "RUNNING"),
+        "started_at": _us_to_iso(flow.get("startedAt")),
+        "ui_url": f"https://velo.frenzel.lol/v2/clients/{cid}/flows/{fid}",
+    }
+
+
+def fetch_grr_flow_results(client_id: str, flow_id: str, count: int = 40) -> tuple[int, dict[str, Any]]:
+    cid = client_id.strip()
+    fid = flow_id.strip()
+    if not _GRR_CLIENT_ID_RE.match(cid) or not _GRR_FLOW_ID_RE.match(fid):
+        return 400, {"ok": False, "error": "Invalid GRR client_id or flow_id"}
+    capped = min(max(count, 1), 100)
+    mc, mb = _http_get(f"{GRR_BASE_URL}/api/v2/clients/{cid}/flows/{fid}", timeout=4.0)
+    if mc != 200:
+        return 502, {"ok": False, "error": f"GRR flow lookup failed (HTTP {mc})"}
+    meta = _strip_grr_xssi(mb)
+
+    rc, rb = _http_get(
+        f"{GRR_BASE_URL}/api/v2/clients/{cid}/flows/{fid}/results?count={capped}",
+        timeout=5.0,
+        max_bytes=1048576,
+    )
+    res_data = _strip_grr_xssi(rb) if rc == 200 else {}
+    raw_items = res_data.get("items") or []
+
+    rows: list[dict[str, Any]] = []
+    for entry in raw_items:
+        payload = entry.get("payload") if isinstance(entry, dict) else entry
+        if not isinstance(payload, dict):
+            rows.append({"summary": str(payload)})
+            continue
+        ptype = str(payload.get("@type") or "")
+        if ptype.endswith(".Process"):
+            cmdline = payload.get("cmdline") or []
+            rows.append(
+                {
+                    "kind": "process",
+                    "pid": payload.get("pid"),
+                    "ppid": payload.get("ppid"),
+                    "name": payload.get("name"),
+                    "user": payload.get("username"),
+                    "cmdline": " ".join(str(x) for x in cmdline)[:180] if isinstance(cmdline, list) else str(cmdline)[:180],
+                    "exe": str(payload.get("exe") or ""),
+                }
+            )
+        elif ptype.endswith(".NetworkConnection"):
+            la = payload.get("localAddress") or {}
+            ra = payload.get("remoteAddress") or {}
+            rows.append(
+                {
+                    "kind": "connection",
+                    "pid": payload.get("pid"),
+                    "process": payload.get("processName") or "",
+                    "state": payload.get("state") or "",
+                    "local": f"{la.get('ip', '')}:{la.get('port', '')}" if la else "",
+                    "remote": f"{ra.get('ip', '')}:{ra.get('port', '')}" if ra else "",
+                }
+            )
+        else:
+            compact = {k: v for k, v in payload.items() if k != "@type"}
+            rows.append({"kind": ptype.rsplit(".", 1)[-1] or "record", "data": compact})
+
+    return 200, {
+        "ok": True,
+        "client_id": cid,
+        "flow_id": fid,
+        "flow_name": str(meta.get("name") or ""),
+        "state": str(meta.get("state") or "UNKNOWN"),
+        "started_at": _us_to_iso(meta.get("startedAt")),
+        "last_active_at": _us_to_iso(meta.get("lastActiveAt")),
+        "total_count": int(res_data.get("totalCount") or len(rows)),
+        "returned": len(rows),
+        "results": rows,
+        "ui_url": f"https://velo.frenzel.lol/v2/clients/{cid}/flows/{fid}",
+    }
+
+
+def _collect_status() -> dict[str, Any]:
+    env = _load_env()
+    with ThreadPoolExecutor(max_workers=18) as pool:
+        f_elastic = pool.submit(_check_elastic, env)
+        f_ncb = pool.submit(_check_nocobase, env)
+        f_n8n = pool.submit(_check_n8n, env)
+        f_grr = pool.submit(_check_grr)
+        f_code = pool.submit(_check_code)
+        f_guac = pool.submit(_check_guacamole)
+        f_beszel = pool.submit(_check_beszel)
+        f_chat = pool.submit(_check_chat)
+        f_bus = pool.submit(_check_detector_bus)
+        f_ch = pool.submit(_check_clickhouse, env)
+        f_gd = pool.submit(_check_gdrive)
+        f_range = pool.submit(_check_range_eclipse)
+        f_arkime = pool.submit(_check_arkime)
+        f_opencti = pool.submit(_check_opencti)
+        f_bh = pool.submit(_check_bloodhound)
+        f_caldera = pool.submit(_check_caldera)
+        f_cape = pool.submit(_check_cape)
+        f_vectr = pool.submit(_check_vectr)
+        f_colab = pool.submit(_check_colab_train)
+
+        grr_res = f_grr.result()
+        return {
+            "timestamp": datetime.now(UTC).isoformat(),
+            "services": {
+                "elastic": f_elastic.result(),
+                "nocobase": f_ncb.result(),
+                "n8n": f_n8n.result(),
+                "grr": grr_res,
+                "code": f_code.result(),
+                "guacamole": f_guac.result(),
+                "beszel": f_beszel.result(),
+                "chat": f_chat.result(),
+                "detector_bus": f_bus.result(),
+                "clickhouse": f_ch.result(),
+                "gdrive": f_gd.result(),
+                "arkime": f_arkime.result(),
+                "opencti": f_opencti.result(),
+                "bloodhound": f_bh.result(),
+                "caldera": f_caldera.result(),
+                "cape": f_cape.result(),
+                "vectr": f_vectr.result(),
+                "colab_train": f_colab.result(),
+            },
+            "range": f_range.result(),
+        }
+
+
+def get_cached_status(*, force: bool = False) -> dict[str, Any]:
+    global _CACHE_DATA, _CACHE_TS
+    now = time.monotonic()
+    if not force:
+        with _CACHE_LOCK:
+            if _CACHE_DATA and (now - _CACHE_TS) < CACHE_TTL_SEC:
+                return _CACHE_DATA
+    fresh = _collect_status()
+    with _CACHE_LOCK:
+        _CACHE_DATA = fresh
+        _CACHE_TS = time.monotonic()
+    return fresh
+
+
+class PortalHandler(BaseHTTPRequestHandler):
+    def _send_json(self, status: int, body: dict[str, Any], *, extra_cookies: list[str] | None = None) -> None:
+        payload = json.dumps(body).encode("utf-8")
+        self.send_response(status)
+        if extra_cookies:
+            for c in extra_cookies:
+                self.send_header("Set-Cookie", c)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        try:
+            self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+
+    def _read_json_body(self, max_bytes: int = 32768) -> dict[str, Any] | None:
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            return None
+        if length <= 0 or length > max_bytes:
+            return {}
+        raw = self.rfile.read(length)
+        try:
+            parsed = json.loads(raw.decode("utf-8"))
+            return parsed if isinstance(parsed, dict) else None
+        except (ValueError, UnicodeDecodeError):
+            return None
+
+    def _is_authelia_philipp(self) -> bool:
+        return (self.headers.get("Remote-User") or "").strip().lower() == "philipp"
+
+    def do_GET(self) -> None:
+        path = self.path.split("?", 1)[0]
+        qs = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+        force = (qs.get("force") or [""])[0] == "1"
+
+        if path in ("/api/status", "/healthz"):
+            self._send_json(200, get_cached_status(force=force))
+            return
+
+        if path == "/api/ops":
+            self._send_json(200, get_cached_ops(force=force))
+            return
+
+        if path == "/api/purple/status":
+            self._send_json(200, _fetch_purple_ops())
+            return
+
+        if path == "/api/grr/flow-results":
+            cid = (qs.get("client_id") or [""])[0]
+            fid = (qs.get("flow_id") or [""])[0]
+            try:
+                cnt = int((qs.get("count") or ["40"])[0])
+            except ValueError:
+                cnt = 40
+            status, payload = fetch_grr_flow_results(cid, fid, count=cnt)
+            self._send_json(status, payload)
+            return
+
+        if path == "/api/sso/nocobase":
+            if not self._is_authelia_philipp():
+                self.send_response(403)
+                self.end_headers()
+                return
+            env = _load_env()
+            email = env.get("NOCOBASE_ROOT_EMAIL", "")
+            pw = env.get("NOCOBASE_ROOT_PASSWORD", "")
+            raw_rd = (qs.get("redirect") or ["/"])[0]
+            target = (
+                raw_rd
+                if (
+                    raw_rd.startswith("/")
+                    and not raw_rd.startswith("//")
+                    and not raw_rd.startswith("/signin")
+                    and not raw_rd.startswith("/sso")
+                )
+                else "/"
+            )
+            req = urllib.request.Request(
+                "http://100.81.76.81:8448/api/auth:signIn",
+                data=json.dumps({"account": email, "password": pw}).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Authenticator": "basic",
+                    "Origin": "https://ncb.frenzel.lol",
+                    "Host": "ncb.frenzel.lol",
+                },
+                method="POST",
+            )
+            token = ""
+            cookies: list[str] = []
+            try:
+                with urllib.request.urlopen(req, timeout=8.0) as resp:
+                    cookies = resp.headers.get_all("Set-Cookie") or []
+                    body_json = json.loads(resp.read().decode("utf-8"))
+                    token = str((body_json.get("data") or {}).get("token") or "")
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+                token = ""
+                cookies = []
+
+            if not token:
+                self.send_response(302)
+                self.send_header("Location", "/signin?local=1")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
+
+            html = (
+                "<!doctype html><html><head><meta charset='utf-8'><title>Signing into NocoBase…</title></head>"
+                "<body style='background:#070d19;color:#94a3b8;font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0'>"
+                "Signing into NocoBase SOC Workbench via Authelia SSO…"
+                "<script>"
+                f"localStorage.setItem('NOCOBASE_TOKEN',{json.dumps(token)});"
+                "localStorage.setItem('NOCOBASE_AUTH','basic');"
+                "localStorage.setItem('NOCOBASE_ROLE','root');"
+                f"location.replace({json.dumps(target)});"
+                "</script></body></html>"
+            ).encode()
+            self.send_response(200)
+            for cookie in cookies:
+                self.send_header("Set-Cookie", cookie)
+            self.send_header("Set-Cookie", "ncb_sso_v2=1; Path=/; Max-Age=86400; SameSite=Lax; Secure")
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(html)))
+            self.end_headers()
+            try:
+                self.wfile.write(html)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
+
+        if path == "/api/sso/n8n":
+            if not self._is_authelia_philipp():
+                self.send_response(403)
+                self.end_headers()
+                return
+            raw_rd = (qs.get("redirect") or ["/"])[0]
+            target = (
+                raw_rd
+                if (
+                    raw_rd.startswith("/")
+                    and not raw_rd.startswith("//")
+                    and not raw_rd.startswith("/signin")
+                    and not raw_rd.startswith("/sso")
+                )
+                else "/"
+            )
+            html = (
+                "<!doctype html><html><head><meta charset='utf-8'><title>Signing into n8n…</title></head>"
+                "<body style='background:#070d19;color:#94a3b8;font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0'>"
+                "Signing into n8n SOAR via Authelia SSO…"
+                "<script>"
+                "(async()=>{"
+                "let bid=localStorage.getItem('n8n-browserId');"
+                "if(!bid){bid=(crypto.randomUUID?crypto.randomUUID():String(Date.now())+'-'+Math.random().toString(16).slice(2));localStorage.setItem('n8n-browserId',bid);}"
+                "const r=await fetch('/sso/exchange',{method:'POST',credentials:'include',headers:{'browser-id':bid}});"
+                f"location.replace(r.ok?{json.dumps(target)}:'/signin?local=1');"
+                "})().catch(()=>location.replace('/signin?local=1'));"
+                "</script></body></html>"
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(html)))
+            self.end_headers()
+            try:
+                self.wfile.write(html)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
+
+        if path == "/api/sso/opencti":
+            if not self._is_authelia_philipp():
+                self.send_response(403)
+                self.end_headers()
+                return
+            env = _load_env()
+            email = env.get("OPENCTI_ADMIN_EMAIL", "")
+            pw = env.get("OPENCTI_ADMIN_PASSWORD", "")
+            raw_rd = (qs.get("redirect") or ["/"])[0]
+            target = (
+                raw_rd
+                if (raw_rd.startswith("/") and not raw_rd.startswith("//") and not raw_rd.startswith("/sso"))
+                else "/"
+            )
+            gql = json.dumps(
+                {
+                    "query": "mutation($input: UserLoginInput!) { token(input: $input) }",
+                    "variables": {"input": {"email": email, "password": pw}},
+                }
+            ).encode("utf-8")
+            req = urllib.request.Request(
+                "http://127.0.0.1:8463/graphql",
+                data=gql,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            cookies: list[str] = []
+            try:
+                with urllib.request.urlopen(req, timeout=8.0) as resp:
+                    cookies = resp.headers.get_all("Set-Cookie") or []
+            except (urllib.error.URLError, TimeoutError, OSError):
+                cookies = []
+            self.send_response(302)
+            for cookie in cookies:
+                self.send_header("Set-Cookie", cookie)
+            self.send_header("Location", target if cookies else "/?local=1")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+
+        if path == "/api/sso/bloodhound":
+            if not self._is_authelia_philipp():
+                self.send_response(403)
+                self.end_headers()
+                return
+            env = _load_env()
+            email = env.get("BH_ADMIN_EMAIL", "")
+            pw = env.get("BH_ADMIN_PASSWORD", "")
+            raw_rd = (qs.get("redirect") or ["/ui/explore"])[0]
+            target = (
+                raw_rd
+                if (
+                    raw_rd.startswith("/")
+                    and not raw_rd.startswith("//")
+                    and not raw_rd.startswith("/ui/login")
+                    and not raw_rd.startswith("/sso")
+                )
+                else "/ui/explore"
+            )
+            req = urllib.request.Request(
+                "http://127.0.0.1:8460/api/v2/login",
+                data=json.dumps({"login_method": "secret", "username": email, "secret": pw}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            token = ""
+            try:
+                with urllib.request.urlopen(req, timeout=8.0) as resp:
+                    body_json = json.loads(resp.read().decode("utf-8"))
+                    token = str((body_json.get("data") or {}).get("session_token") or "")
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+                token = ""
+
+            if not token:
+                self.send_response(302)
+                self.send_header("Location", "/ui/login?local=1")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
+
+            persisted = json.dumps({"auth": {"sessionToken": token}})
+            html = (
+                "<!doctype html><html><head><meta charset='utf-8'><title>Signing into BloodHound CE…</title></head>"
+                "<body style='background:#070d19;color:#94a3b8;font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0'>"
+                "Signing into BloodHound CE via Authelia SSO…"
+                "<script>"
+                f"localStorage.setItem('persistedState',{json.dumps(persisted)});"
+                f"location.replace({json.dumps(target)});"
+                "</script></body></html>"
+            ).encode()
+            self.send_response(200)
+            self.send_header("Set-Cookie", "bh_sso_v1=1; Path=/; Max-Age=28800; SameSite=Lax")
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(html)))
+            self.end_headers()
+            try:
+                self.wfile.write(html)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
+
+        if path == "/api/sso/caldera":
+            if not self._is_authelia_philipp():
+                self.send_response(403)
+                self.end_headers()
+                return
+            env = _load_env()
+            user = env.get("CALDERA_RED_USER", "red")
+            pw = env.get("CALDERA_RED_PASSWORD", "admin")
+            raw_rd = (qs.get("redirect") or ["/"])[0]
+            target = (
+                raw_rd
+                if (
+                    raw_rd.startswith("/")
+                    and not raw_rd.startswith("//")
+                    and not raw_rd.startswith("/login")
+                    and not raw_rd.startswith("/sso")
+                )
+                else "/"
+            )
+            opener = urllib.request.build_opener(_NoRedirectHandler())
+            req = urllib.request.Request(
+                "http://127.0.0.1:8461/enter",
+                data=urllib.parse.urlencode({"username": user, "password": pw}).encode("utf-8"),
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                method="POST",
+            )
+            cookies: list[str] = []
+            try:
+                with opener.open(req, timeout=8.0) as resp:
+                    cookies = resp.headers.get_all("Set-Cookie") or []
+            except urllib.error.HTTPError as exc:
+                cookies = exc.headers.get_all("Set-Cookie") or []
+            except (urllib.error.URLError, TimeoutError, OSError):
+                cookies = []
+
+            self.send_response(302)
+            for cookie in cookies:
+                self.send_header("Set-Cookie", cookie)
+            self.send_header("Location", target if cookies else "/login?local=1")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+
+        if path == "/api/sso/vectr":
+            if not self._is_authelia_philipp():
+                self.send_response(403)
+                self.end_headers()
+                return
+            env = _load_env()
+            user = env.get("VECTR_ADMIN_USER", "admin")
+            pw = env.get("VECTR_ADMIN_PASSWORD", "")
+            raw_rd = (qs.get("redirect") or ["/sra-purpletools-webui/app/"])[0]
+            target = (
+                raw_rd
+                if (
+                    raw_rd.startswith("/")
+                    and not raw_rd.startswith("//")
+                    and not raw_rd.startswith("/auth/")
+                    and not raw_rd.startswith("/sso")
+                )
+                else "/sra-purpletools-webui/app/"
+            )
+            cj = http.cookiejar.CookieJar()
+            opener = urllib.request.build_opener(
+                _VectrHTTPSHandler(context=_INSECURE_SSL),
+                urllib.request.HTTPCookieProcessor(cj),
+            )
+            auth_ok = False
+            try:
+                login_html = opener.open("https://vectr.frenzel.lol:8462/auth/login", timeout=8.0).read().decode("utf-8", errors="replace")
+                m_act = re.search(r'action="([^"]+)"', login_html)
+                m_csrf = re.search(r'name="_csrf"\s+value="([^"]+)"', login_html)
+                if m_act and m_csrf:
+                    post_req = urllib.request.Request(
+                        m_act.group(1),
+                        data=urllib.parse.urlencode(
+                            {"_csrf": m_csrf.group(1), "username": user, "password": pw}
+                        ).encode("utf-8"),
+                        headers={"Content-Type": "application/x-www-form-urlencoded"},
+                        method="POST",
+                    )
+                    with opener.open(post_req, timeout=8.0) as resp:
+                        resp.read(1024)
+                    auth_ok = any(c.name == "vectr_jwt" for c in cj)
+            except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException):
+                auth_ok = False
+
+            self.send_response(302)
+            if auth_ok:
+                for c in cj:
+                    cookie_val = f"{c.name}={c.value}; Path={c.path or '/'}; SameSite=Lax"
+                    if c.name == "JSESSIONID":
+                        cookie_val += "; HttpOnly"
+                    self.send_header("Set-Cookie", cookie_val)
+                self.send_header("Set-Cookie", "vectr_sso_v1=1; Path=/; Max-Age=28800; SameSite=Lax")
+                self.send_header("Location", target)
+            else:
+                self.send_header("Location", "/auth/login?local=1")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+
+        self.send_response(404)
+        self.end_headers()
+
+    def do_POST(self) -> None:
+        path = self.path.split("?", 1)[0]
+
+        if path == "/api/actions/grr-triage":
+            if not self._is_authelia_philipp():
+                self._send_json(403, {"ok": False, "error": "Authelia SSO authentication required"})
+                return
+            body = self._read_json_body()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
+                return
+            status, res = start_grr_triage_flow(
+                str(body.get("client_id") or ""),
+                str(body.get("flow_name") or "ListProcesses"),
+            )
+            self._send_json(status, res)
+            return
+
+        if path == "/api/actions/range-mode":
+            if not self._is_authelia_philipp():
+                self._send_json(403, {"ok": False, "error": "Authelia SSO authentication required"})
+                return
+            body = self._read_json_body()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
+                return
+            mode = str(body.get("mode") or "").strip().lower()
+            if mode not in ("nat", "airgap"):
+                self._send_json(400, {"ok": False, "error": "mode must be 'nat' or 'airgap'"})
+                return
+            try:
+                proc = subprocess.run(
+                    [RANGECTL_BIN, "--host", "eclipse", "net", mode],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                invalidate_caches()
+                if proc.returncode != 0:
+                    self._send_json(500, {"ok": False, "mode": mode, "error": proc.stderr.strip() or "rangectl failed"})
+                    return
+                self._send_json(200, {"ok": True, "mode": mode, "detail": proc.stdout.strip()})
+            except (subprocess.SubprocessError, OSError) as exc:
+                self._send_json(500, {"ok": False, "error": str(exc)})
+            return
+
+        if path == "/api/actions/yara-hunt":
+            if not self._is_authelia_philipp():
+                self._send_json(403, {"ok": False, "error": "Authelia SSO authentication required"})
+                return
+            try:
+                proc = subprocess.run(
+                    ["systemctl", "start", "--no-block", "soc-daily-yara-hunt.service"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                invalidate_caches()
+                if proc.returncode != 0:
+                    self._send_json(500, {"ok": False, "error": proc.stderr.strip() or "systemctl start failed"})
+                    return
+                self._send_json(200, {"ok": True, "status": "triggered", "unit": "soc-daily-yara-hunt.service"})
+            except (subprocess.SubprocessError, OSError) as exc:
+                self._send_json(500, {"ok": False, "error": str(exc)})
+            return
+
+        if path == "/api/actions/purple-run":
+            if not self._is_authelia_philipp():
+                self._send_json(403, {"ok": False, "error": "Authelia SSO authentication required"})
+                return
+            body = self._read_json_body()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
+                return
+            status, res = start_purple_campaign_async(str(body.get("campaign_id") or "quick_smoke"))
+            self._send_json(status, res)
+            return
+
+        if path == "/api/sso/n8n-exchange":
+            if not self._is_authelia_philipp():
+                self.send_response(403)
+                self.end_headers()
+                return
+            browser_id = (self.headers.get("browser-id") or "").strip()
+            if not browser_id:
+                self.send_response(400)
+                self.end_headers()
+                return
+            env = _load_env()
+            req = urllib.request.Request(
+                "http://127.0.0.1:5678/rest/login",
+                data=json.dumps(
+                    {
+                        "emailOrLdapLoginId": env.get("N8N_OWNER_EMAIL", ""),
+                        "password": env.get("N8N_OWNER_PASSWORD", ""),
+                    }
+                ).encode("utf-8"),
+                headers={"Content-Type": "application/json", "browser-id": browser_id},
+                method="POST",
+            )
+            cookies: list[str] = []
+            try:
+                with urllib.request.urlopen(req, timeout=8.0) as resp:
+                    cookies = resp.headers.get_all("Set-Cookie") or []
+            except (urllib.error.URLError, TimeoutError, OSError):
+                cookies = []
+            if not cookies:
+                self.send_response(502)
+                self.end_headers()
+                return
+            self._send_json(200, {"ok": True}, extra_cookies=cookies)
+            return
+
+        self.send_response(404)
+        self.end_headers()
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+
+def main() -> None:
+    server = ThreadingHTTPServer(("127.0.0.1", 8449), PortalHandler)
+    print("soc-portal-api listening on http://127.0.0.1:8449", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

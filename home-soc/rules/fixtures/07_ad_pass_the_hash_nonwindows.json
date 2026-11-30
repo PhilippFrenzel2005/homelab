@@ -1,0 +1,28 @@
+{
+  "rule_id": "9b2f4c10-4111-4a22-9c33-000000000107",
+  "must_match": [
+    {
+      "EventID": 4624,
+      "LogonType": 3,
+      "AuthenticationPackageName": "NTLM",
+      "TargetUserName": "Administrator",
+      "WorkstationName": "PURPLE-01"
+    }
+  ],
+  "must_ignore": [
+    {
+      "EventID": 4624,
+      "LogonType": 3,
+      "AuthenticationPackageName": "NTLM",
+      "TargetUserName": "ANONYMOUS LOGON",
+      "WorkstationName": "PURPLE-01"
+    },
+    {
+      "EventID": 4624,
+      "LogonType": 3,
+      "AuthenticationPackageName": "NTLM",
+      "TargetUserName": "jdoe",
+      "WorkstationName": "WIN-WS01"
+    }
+  ]
+}

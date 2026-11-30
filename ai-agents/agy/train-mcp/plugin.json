@@ -1,0 +1,11 @@
+{
+  "name": "train-mcp",
+  "displayName": "ColabTrain MCP",
+  "version": "1.0.0",
+  "description": "Manage ColabTrain GPU/TPU jobs, interactive Colab VMs, Drive AI models, remote kernel execution, live GPU telemetry, and model chat/OpenAI API keys via https://train.frenzel.lol.",
+  "suggestedPrompts": [
+    "Show ColabTrain overview, CCU balance, active GPU sessions, and Drive AI models",
+    "Load a Google Drive AI model onto a Colab GPU VM and return its OpenAI API key",
+    "Execute code or chat with a loaded model on an active ColabTrain VM"
+  ]
+}

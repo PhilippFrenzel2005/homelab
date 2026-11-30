@@ -1,0 +1,163 @@
+server {
+    listen 8800;
+    server_name _;
+
+    client_max_body_size 16m;
+
+    location = /healthz {
+        access_log off;
+        default_type application/json;
+        return 200 '{"status":"ok"}\n';
+    }
+
+    location = /ssh/mcp {
+        if ($http_authorization != "Bearer ${MCP_BEARER_TOKEN}") {
+            return 401 '{"error":"unauthorized"}\n';
+        }
+        proxy_pass http://mcp-ssh:8000/mcp;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_buffering off;
+        proxy_cache off;
+        chunked_transfer_encoding on;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    location = /gworkspace/mcp {
+        if ($http_authorization != "Bearer ${MCP_BEARER_TOKEN}") {
+            return 401 '{"error":"unauthorized"}\n';
+        }
+        proxy_pass http://mcp-gworkspace:8000/mcp;
+        proxy_http_version 1.1;
+        proxy_set_header Authorization "";
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_buffering off;
+        proxy_cache off;
+        chunked_transfer_encoding on;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    location = /gcloud/mcp {
+        if ($http_authorization != "Bearer ${MCP_BEARER_TOKEN}") {
+            return 401 '{"error":"unauthorized"}\n';
+        }
+        proxy_pass http://mcp-gcloud:8000/mcp;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_buffering off;
+        proxy_cache off;
+        chunked_transfer_encoding on;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    location = /github/mcp {
+        if ($http_authorization != "Bearer ${MCP_BEARER_TOKEN}") {
+            return 401 '{"error":"unauthorized"}\n';
+        }
+        proxy_pass http://mcp-github:8000/mcp;
+        proxy_http_version 1.1;
+        proxy_set_header Authorization "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}";
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_buffering off;
+        proxy_cache off;
+        chunked_transfer_encoding on;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    location = /soc/mcp {
+        if ($http_authorization != "Bearer ${MCP_BEARER_TOKEN}") {
+            return 401 '{"error":"unauthorized"}\n';
+        }
+        proxy_pass http://172.18.0.1:8805/mcp;
+        proxy_http_version 1.1;
+        proxy_set_header Authorization "";
+        proxy_set_header Connection "";
+        proxy_set_header Host "localhost:8805";
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_buffering off;
+        proxy_cache off;
+        chunked_transfer_encoding on;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    location = /browser/mcp {
+        if ($http_authorization != "Bearer ${MCP_BEARER_TOKEN}") {
+            return 401 '{"error":"unauthorized"}\n';
+        }
+        proxy_pass http://mcp-browser:8000/mcp;
+        proxy_http_version 1.1;
+        proxy_set_header Authorization "";
+        proxy_set_header Connection "";
+        proxy_set_header Host "localhost:8000";
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_buffering off;
+        proxy_cache off;
+        chunked_transfer_encoding on;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    location = /n8n/mcp {
+        if ($http_authorization != "Bearer ${MCP_BEARER_TOKEN}") {
+            return 401 '{"error":"unauthorized"}\n';
+        }
+        proxy_pass http://soc-n8n:5678/mcp-server/http;
+        proxy_http_version 1.1;
+        proxy_set_header Authorization "Bearer ${N8N_MCP_ACCESS_TOKEN}";
+        proxy_set_header Connection "";
+        proxy_set_header Host "n8n.frenzel.lol";
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_buffering off;
+        proxy_cache off;
+        chunked_transfer_encoding on;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    location = /windows/mcp {
+        if ($http_authorization != "Bearer ${MCP_BEARER_TOKEN}") {
+            return 401 '{"error":"unauthorized"}\n';
+        }
+        proxy_pass http://192.168.178.133:8765/mcp;
+        proxy_http_version 1.1;
+        proxy_set_header Authorization "Bearer ${WINDOWS_MCP_TOKEN}";
+        proxy_set_header Connection "";
+        proxy_set_header Host "192.168.178.133:8765";
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_buffering off;
+        proxy_cache off;
+        chunked_transfer_encoding on;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    location = /train/mcp {
+        if ($http_authorization != "Bearer ${MCP_BEARER_TOKEN}") {
+            return 401 '{"error":"unauthorized"}\n';
+        }
+        proxy_pass http://172.18.0.1:8806/mcp;
+        proxy_http_version 1.1;
+        proxy_set_header Authorization "";
+        proxy_set_header Connection "";
+        proxy_set_header Host "localhost:8806";
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_buffering off;
+        proxy_cache off;
+        chunked_transfer_encoding on;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}

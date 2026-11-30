@@ -1,0 +1,23 @@
+{
+  "rule_id": "9b2f4c10-4111-4a22-9c33-000000000101",
+  "must_match": [
+    {
+      "EventID": 4769,
+      "TicketEncryptionType": "0x17",
+      "ServiceName": "MSSQLSvc/win-dc01.corp.soc.lab:1433",
+      "TargetUserName": "jdoe@CORP.SOC.LAB"
+    }
+  ],
+  "must_ignore": [
+    {
+      "EventID": 4769,
+      "TicketEncryptionType": "0x17",
+      "ServiceName": "WIN-DC01$"
+    },
+    {
+      "EventID": 4769,
+      "TicketEncryptionType": "0x12",
+      "ServiceName": "MSSQLSvc/win-dc01.corp.soc.lab:1433"
+    }
+  ]
+}

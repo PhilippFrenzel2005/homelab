@@ -1,0 +1,12 @@
+{
+  "name": "gworkspace-mcp",
+  "displayName": "Google Workspace MCP",
+  "version": "1.0.0",
+  "description": "Self-hosted Google Workspace MCP (Drive, Docs, Slides, Sheets, Gmail, Calendar, Tasks, Forms, Contacts) routed via /srv/mcp on daybreak.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Import this markdown report into a new Google Doc and share the link",
+    "Search my Google Drive for recent documents and spreadsheets",
+    "Create a Google Slides presentation from my project outline"
+  ]
+}

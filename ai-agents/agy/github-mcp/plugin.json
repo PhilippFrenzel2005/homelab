@@ -1,0 +1,12 @@
+{
+  "name": "github-mcp",
+  "displayName": "GitHub MCP",
+  "version": "1.0.0",
+  "description": "Official GitHub MCP Server (repos, issues, PRs, Actions, Projects, Gists, and security advisories/alerts) routed via /srv/mcp on daybreak.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check my authenticated GitHub account and list my repositories",
+    "Create a new GitHub repository and push local commits",
+    "Inspect open pull requests, issues, and GitHub Actions workflow runs"
+  ]
+}

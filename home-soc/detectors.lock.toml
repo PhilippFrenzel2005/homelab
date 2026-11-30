@@ -1,0 +1,10 @@
+# Pluggable "Build-By-Me" ML/Neural Detector Lockfile
+# Each standalone detection repo (starting with PhilippFrenzel2005/jevsoc) registers here
+# with SHA-256 verification on its exported INT8 ONNX DiodeModelBundle v1 artifact.
+
+[[detectors]]
+id = "jevsoc-base-149m"
+enabled = false  # Flip to true once PhilippFrenzel2005/jevsoc v0.1.0 bundle is trained on Colab A100
+repo = "https://github.com/PhilippFrenzel2005/jevsoc"
+endpoint = "http://127.0.0.1:8910/v1/score"
+timeout_ms = 600

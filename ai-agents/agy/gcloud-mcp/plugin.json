@@ -1,0 +1,12 @@
+{
+  "name": "gcloud-mcp",
+  "displayName": "Google Cloud MCP",
+  "version": "1.0.0",
+  "description": "Official Google Cloud MCP suite (gcloud CLI, Cloud Observability, Cloud Storage, and Cloud Run) routed via /srv/mcp on daybreak.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check my active Google Cloud account, project, and enabled APIs",
+    "List my GCS buckets and Cloud Run services",
+    "Search recent Google Cloud Logging entries for errors"
+  ]
+}

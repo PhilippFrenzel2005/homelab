@@ -1,0 +1,11 @@
+{
+  "name": "windows-computer-use",
+  "displayName": "Windows Computer Use (desktop-6o5dhbs)",
+  "version": "1.0.0",
+  "description": "Tailscale-only GUI computer use and dedicated Project Chrome control on Philipp's Windows machine (desktop-6o5dhbs / 100.87.236.76) via mcp-gateway on daybreak.",
+  "suggestedPrompts": [
+    "Take a screenshot of my Windows desktop",
+    "Launch Project Chrome on my Windows machine",
+    "Focus the VS Code window on my Windows PC"
+  ]
+}

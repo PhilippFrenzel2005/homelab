@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "gcloud-mcp": {
+      "tools": {
+        "gcloud_auth_status": { "eager": true },
+        "run_gcloud_command": { "eager": true },
+        "cloudrun_list_projects": { "eager": true },
+        "cloudrun_list_services": { "eager": true },
+        "gcs_list_buckets": { "eager": true },
+        "obs_list_log_entries": { "eager": true }
+      },
+      "url": "http://127.0.0.1:8800/gcloud/mcp",
+      "headers": {
+        "Authorization": "Bearer <MCP_BEARER_TOKEN>"
+      }
+    }
+  }
+}

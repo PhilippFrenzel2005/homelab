@@ -1,0 +1,95 @@
+name: Detection-as-Code (Sigma -> Elastic EQL)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "home-soc/rules/sigma/**"
+      - "home-soc/rules/fixtures/**"
+      - "home-soc/packages/homelab_soc/dac.py"
+      - "home-soc/packages/homelab_soc/dac_deploy.py"
+      - "home-soc/tests/test_dac.py"
+      - ".github/workflows/detection-as-code.yml"
+  pull_request:
+    paths:
+      - "home-soc/rules/sigma/**"
+      - "home-soc/rules/fixtures/**"
+      - "home-soc/packages/homelab_soc/dac.py"
+      - "home-soc/packages/homelab_soc/dac_deploy.py"
+      - "home-soc/tests/test_dac.py"
+      - ".github/workflows/detection-as-code.yml"
+  workflow_dispatch:
+    inputs:
+      prune_stale_rules:
+        description: "Prune deleted SOC-DaC Sigma rules from Kibana Detection Engine"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: detection-as-code-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate-and-compile:
+    name: Validate Sigma & Compile to Elastic EQL
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: home-soc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Sync Python environment
+        run: uv sync --dev
+      - name: Lint DaC compiler & tests
+        run: uv run ruff check packages tests
+      - name: Run unit & fixture tests
+        run: uv run pytest tests/test_dac.py -v
+      - name: Compile Sigma rules -> Elastic EQL + ClickHouse OCSF
+        run: |
+          uv run soc-dac build \
+            --sigma-dir rules/sigma \
+            --fixtures-dir rules/fixtures \
+            --out-dir rules/build \
+            --summary-file "$GITHUB_STEP_SUMMARY"
+      - name: Upload compiled EQL detection bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: soc-dac-bundle
+          path: home-soc/rules/build
+          retention-days: 14
+
+  deploy-to-homelab:
+    name: Validate & Deploy EQL Rules to Kibana
+    needs: validate-and-compile
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: [self-hosted, linux, x64, homelab-soc]
+    defaults:
+      run:
+        working-directory: home-soc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: soc-dac-bundle
+          path: home-soc/rules/build
+      - name: Ensure uv dependencies
+        run: uv sync --dev
+      - name: Validate EQL and deploy to Kibana
+        shell: bash
+        run: |
+          set -euo pipefail
+          set -a
+          source /etc/soc-dac/deploy.env
+          set +a
+          PRUNE_FLAG="--prune"
+          if [ "${{ github.event.inputs.prune_stale_rules }}" = "false" ]; then
+            PRUNE_FLAG=""
+          fi
+          uv run soc-dac deploy \
+            --build-dir rules/build \
+            ${PRUNE_FLAG} \
+            --summary-file "$GITHUB_STEP_SUMMARY"

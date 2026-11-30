@@ -1,0 +1,20 @@
+title: Active Directory Kerberoasting RC4 Ticket Request
+id: 9b2f4c10-4111-4a22-9c33-000000000101
+status: stable
+description: Detects RC4-encrypted Kerberos TGS requests (0x17) targeting service accounts on win-dc01.
+level: high
+tags:
+  - attack.credential_access
+  - attack.t1558.003
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4769
+    TicketEncryptionType: "0x17"
+  filter_machine:
+    ServiceName|endswith: "$"
+  filter_krbtgt:
+    ServiceName: "krbtgt"
+  condition: selection and not filter_machine and not filter_krbtgt

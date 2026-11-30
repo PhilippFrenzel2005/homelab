@@ -1,0 +1,27 @@
+title: Active Directory Pass-the-Hash NTLM Network Logon from Non-Domain Host
+id: 9b2f4c10-4111-4a22-9c33-000000000107
+status: experimental
+description: Detects NTLM network logons (EventID 4624 LogonType 3 with NtLmSsp) originating from non-Windows or adversary workstations such as purple-01 or Impacket clients.
+level: high
+tags:
+  - attack.lateral_movement
+  - attack.t1550.002
+logsource:
+  product: windows
+  service: security
+detection:
+  selection_ntlm:
+    EventID: 4624
+    LogonType: 3
+    AuthenticationPackageName: "NTLM"
+  filter_anonymous:
+    TargetUserName: "ANONYMOUS LOGON"
+  filter_domain_workstations:
+    WorkstationName:
+      - "WIN-DC01"
+      - "WIN-WS01"
+  filter_machine_account:
+    TargetUserName|endswith: "$"
+  condition: selection_ntlm and not filter_anonymous and not filter_domain_workstations and not filter_machine_account
+falsepositives:
+  - Legitimate Linux SMB mounts authenticating via NTLM

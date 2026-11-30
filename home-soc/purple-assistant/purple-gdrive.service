@@ -1,0 +1,27 @@
+[Unit]
+Description=Mount isolated Google Drive purple-lab folder at /mnt/gdrive
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/mkdir -p /mnt/gdrive
+ExecStart=/usr/bin/sshfs purple@10.66.66.1:/ /mnt/gdrive \
+    -f \
+    -p 2022 \
+    -o IdentityFile=/root/.ssh/purple_gdrive_ed25519 \
+    -o UserKnownHostsFile=/root/.ssh/known_hosts \
+    -o StrictHostKeyChecking=yes \
+    -o IdentitiesOnly=yes \
+    -o allow_other \
+    -o uid=1000 \
+    -o gid=1000 \
+    -o reconnect \
+    -o ServerAliveInterval=15 \
+    -o ServerAliveCountMax=3
+ExecStop=/bin/sh -c '/usr/bin/fusermount3 -uz /mnt/gdrive || /bin/umount -l /mnt/gdrive'
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

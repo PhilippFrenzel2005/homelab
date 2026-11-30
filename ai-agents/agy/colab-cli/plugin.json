@@ -1,0 +1,12 @@
+{
+  "name": "colab-cli",
+  "displayName": "Google Colab CLI",
+  "version": "1.0.0",
+  "description": "Provision and orchestrate Google Colab GPU/TPU sessions directly from the terminal via the official google-colab-cli (`colab`).",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check my remaining Google Colab compute unit balance and active sessions",
+    "Provision an A100 Colab session and run a pre-flight GPU verification check",
+    "Run a training script on an ephemeral A100 Colab VM and download the output weights"
+  ]
+}

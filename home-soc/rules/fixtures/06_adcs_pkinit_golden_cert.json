@@ -1,0 +1,25 @@
+{
+  "rule_id": "9b2f4c10-4111-4a22-9c33-000000000106",
+  "must_match": [
+    {
+      "EventID": 4768,
+      "PreAuthType": "16",
+      "TargetUserName": "Administrator",
+      "IpAddress": "10.66.66.50"
+    }
+  ],
+  "must_ignore": [
+    {
+      "EventID": 4768,
+      "PreAuthType": "2",
+      "TargetUserName": "Administrator",
+      "IpAddress": "10.66.66.11"
+    },
+    {
+      "EventID": 4768,
+      "PreAuthType": "16",
+      "TargetUserName": "WIN-WS01$",
+      "IpAddress": "10.66.66.11"
+    }
+  ]
+}

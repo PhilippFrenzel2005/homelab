@@ -1,0 +1,63 @@
+sources:
+  suricata_eve:
+    type: file
+    include:
+      - /var/log/suricata/eve.json
+    read_from: end
+
+transforms:
+  suricata_to_ocsf:
+    type: remap
+    inputs:
+      - suricata_eve
+    source: |
+      parsed, err = parse_json(.message)
+      if err != null { abort }
+      ev_type = to_string(parsed.event_type) ?? "network"
+      if ev_type == "stats" { abort }
+      out = {}
+      out.event_uid = uuid_v4()
+      out.class_name = "network_activity"
+      out.event_code = ev_type
+      out.severity = if ev_type == "alert" { "high" } else { "informational" }
+      out.rule_id = to_string(parsed.alert.signature_id) ?? ""
+      out.rule_title = to_string(parsed.alert.signature) ?? ""
+      out.host_name = "br-soc-range"
+      out.actor_user = ""
+      out.target_user = ""
+      out.process_uid = ""
+      out.parent_process_uid = ""
+      out.process_path = ""
+      out.parent_process_path = ""
+      out.cmd_line = to_string(parsed.http.url) ?? to_string(parsed.dns.rrname) ?? ""
+      out.file_path = ""
+      out.src_ip = to_string(parsed.src_ip) ?? ""
+      out.dst_ip = to_string(parsed.dest_ip) ?? ""
+      out.dst_port = to_int(parsed.dest_port) ?? 0
+      out.raw_json = encode_json(parsed)
+      . = out
+
+sinks:
+  clickhouse_ocsf:
+    type: clickhouse
+    inputs:
+      - suricata_to_ocsf
+    endpoint: http://127.0.0.1:8123
+    database: soc
+    table: ocsf_events
+    auth:
+      strategy: basic
+      user: soc_writer
+      password: "${CLICKHOUSE_WRITER_PASSWORD}"
+    skip_unknown_fields: true
+
+  daybreak_detector_bus:
+    type: http
+    inputs:
+      - suricata_to_ocsf
+    uri: http://192.168.178.129:8905/v1/ingest
+    encoding:
+      codec: json
+    batch:
+      max_events: 20
+      timeout_secs: 1

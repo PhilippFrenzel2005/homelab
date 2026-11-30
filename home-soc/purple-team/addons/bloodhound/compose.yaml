@@ -1,0 +1,61 @@
+services:
+  bh-db:
+    image: postgres:16-alpine
+    container_name: soc-bh-db
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=bloodhound
+      - POSTGRES_PASSWORD=CHANGE_ME
+      - POSTGRES_DB=bloodhound
+    volumes:
+      - bh_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bloodhound -d bloodhound"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  bh-neo4j:
+    image: neo4j:4.4
+    container_name: soc-bh-neo4j
+    restart: unless-stopped
+    environment:
+      - NEO4J_AUTH=neo4j/BhNeo4jSoc2026!
+      - NEO4J_dbms_memory_heap_initial__size=256m
+      - NEO4J_dbms_memory_heap_max__size=512m
+      - NEO4J_dbms_memory_pagecache_size=256m
+    volumes:
+      - bh_neo4j_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -O /dev/null -q http://localhost:7474 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  bloodhound:
+    image: specterops/bloodhound:latest
+    container_name: soc-bloodhound
+    restart: unless-stopped
+    depends_on:
+      bh-db:
+        condition: service_healthy
+      bh-neo4j:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8460:8080"
+    environment:
+      - bhe_disable_cypher_complexity_limit=false
+      - bhe_enable_cypher_mutations=false
+      - bhe_database_connection=user=bloodhound password=CHANGE_ME dbname=bloodhound host=bh-db
+      - bhe_neo4j_connection=neo4j://neo4j:BhNeo4jSoc2026!@bh-neo4j:7687/
+      - bhe_root_url=https://bh.frenzel.lol
+      - bhe_default_admin_principal_name=philipp
+      - bhe_default_admin_email_address=philipp@frenzel.lol
+      - bhe_default_admin_first_name=Philipp
+      - bhe_default_admin_last_name=Frenzel
+      - bhe_default_admin_password=CHANGE_ME
+      - bhe_default_admin_expire_now=false
+
+volumes:
+  bh_pgdata:
+  bh_neo4j_data:

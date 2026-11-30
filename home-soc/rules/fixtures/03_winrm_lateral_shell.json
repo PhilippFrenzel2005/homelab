@@ -1,0 +1,17 @@
+{
+  "rule_id": "9b2f4c10-4111-4a22-9c33-000000000103",
+  "must_match": [
+    {
+      "ParentImage": "C:\\Windows\\System32\\wsmprovhost.exe",
+      "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "CommandLine": "powershell.exe -enc SQBFAFgA"
+    }
+  ],
+  "must_ignore": [
+    {
+      "ParentImage": "C:\\Windows\\System32\\wsmprovhost.exe",
+      "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "CommandLine": "powershell.exe -Command Get-Service WazuhSvc"
+    }
+  ]
+}

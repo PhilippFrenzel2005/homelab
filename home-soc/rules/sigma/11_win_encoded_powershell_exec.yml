@@ -1,0 +1,30 @@
+title: Windows Encoded or Obfuscated PowerShell Execution
+id: 9b2f4c10-4111-4a22-9c33-000000000111
+status: stable
+description: Detects PowerShell executions using encoded command arguments or Base64 decoding cradles commonly used in lateral movement and stagers.
+level: high
+tags:
+  - attack.execution
+  - attack.defense_evasion
+  - attack.t1059.001
+  - attack.t1027
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection_ps:
+    Image|endswith:
+      - "\\powershell.exe"
+      - "\\pwsh.exe"
+    CommandLine|contains:
+      - " -enc "
+      - " -EncodedCommand "
+      - "FromBase64String"
+      - "DownloadString("
+  filter_agent_health:
+    CommandLine|contains:
+      - "Elastic\\Agent"
+      - "Get-Service WazuhSvc"
+  condition: selection_ps and not filter_agent_health
+falsepositives:
+  - Legitimate configuration management scripts passing base64-encoded blocks

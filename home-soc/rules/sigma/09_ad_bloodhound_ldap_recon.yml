@@ -1,0 +1,25 @@
+title: Active Directory BloodHound or Bulk LDAP Account Reconnaissance
+id: 9b2f4c10-4111-4a22-9c33-000000000109
+status: experimental
+description: Detects BloodHound/SharpHound execution or aggressive Active Directory group and domain enumeration tools targeting corp.soc.lab.
+level: medium
+tags:
+  - attack.discovery
+  - attack.t1087.002
+  - attack.t1069.002
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection_tools:
+    CommandLine|contains:
+      - "SharpHound"
+      - "BloodHound"
+      - "Invoke-BloodHound"
+      - "net group \"Domain Admins\" /domain"
+      - "nltest /dclist"
+  filter_healthcheck:
+    User: "SYSTEM"
+  condition: selection_tools and not filter_healthcheck
+falsepositives:
+  - Authorized red/purple-team AD attack-path assessments

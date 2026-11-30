@@ -1,0 +1,46 @@
+{
+	auto_https disable_redirects
+	admin off
+}
+
+http://100.81.76.81:8440 {
+	bind 100.81.76.81
+	root * /srv/soc/portal
+	file_server
+}
+
+https://100.81.76.81:8443 {
+	bind 100.81.76.81
+	tls internal
+	reverse_proxy https://127.0.0.1:5601 {
+		transport http {
+			tls_insecure_skip_verify
+		}
+	}
+}
+
+http://100.81.76.81:8444 {
+	bind 100.81.76.81
+	reverse_proxy 127.0.0.1:8088
+}
+
+http://100.81.76.81:8445 {
+	bind 100.81.76.81
+	redir / /guacamole/ 302
+	reverse_proxy 192.168.178.130:8085
+}
+
+http://100.81.76.81:8446 {
+	bind 100.81.76.81
+	reverse_proxy 127.0.0.1:8905
+}
+
+https://100.81.76.81:8889 {
+	bind 100.81.76.81
+	tls internal
+	reverse_proxy https://127.0.0.1:8899 {
+		transport http {
+			tls_insecure_skip_verify
+		}
+	}
+}

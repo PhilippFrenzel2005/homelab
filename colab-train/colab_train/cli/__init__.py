@@ -1,0 +1,1 @@
+"""ColabTrain cli subpackage."""

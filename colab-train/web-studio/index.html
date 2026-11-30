@@ -1,0 +1,2123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>train.frenzel.lol</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='24' height='24' rx='6' fill='%2309090d' stroke='none'/%3E%3Cpolygon points='13 2 3 14 12 14 11 22 21 10 12 10 13 2'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #050507;
+    --sidebar: #09090d;
+    --surface: #0d0e14;
+    --surface-2: #13141d;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-hi: rgba(255, 255, 255, 0.17);
+    --text: #fafafa;
+    --muted: #a1a1aa;
+    --dim: #71717a;
+    --blue: #60a5fa;
+    --green: #4ade80;
+    --amber: #fbbf24;
+    --red: #f87171;
+    --purple: #c084fc;
+    --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); -webkit-font-smoothing: antialiased; }
+  .shell { display: grid; grid-template-columns: 248px 1fr; min-height: 100vh; }
+  .mobile-nav { display: none; }
+  @media (max-width: 920px) {
+    .shell { grid-template-columns: 1fr; }
+    .sidebar { display: none; }
+    .mobile-nav { display: inline-flex; }
+  }
+
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); border-radius: 99px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.28); }
+
+  /* Sidebar */
+  .sidebar {
+    background: var(--sidebar); border-right: 1px solid var(--border);
+    padding: 18px 14px 20px; display: flex; flex-direction: column; gap: 18px;
+    position: sticky; top: 0; height: 100vh; overflow-y: auto;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 6px 8px; }
+  .mark {
+    width: 28px; height: 28px; border-radius: 8px;
+    background: linear-gradient(180deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.04) 100%);
+    border: 1px solid rgba(255,255,255,0.16); color: #fff;
+    display: grid; place-items: center; flex-shrink: 0;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.15);
+  }
+  .brand-name { font-family: var(--mono); font-weight: 650; font-size: 0.9rem; letter-spacing: -0.02em; color: #fff; }
+
+  .cmd-trigger {
+    width: 100%;
+    background: linear-gradient(180deg, rgba(255,255,255,0.045) 0%, rgba(255,255,255,0.015) 100%);
+    border: 1px solid rgba(255,255,255,0.11);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.06), 0 4px 14px rgba(0,0,0,0.35);
+    color: var(--muted); border-radius: 9px; padding: 8px 10px;
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    font-size: 12.5px; cursor: pointer; transition: all 0.16s ease;
+  }
+  .cmd-trigger:hover { border-color: rgba(255,255,255,0.24); color: #fff; }
+  .cmd-left { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+  .cmd-prompt { font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--dim); }
+  .cmd-trigger:hover .cmd-prompt { color: var(--blue); }
+  .kbd-pair { display: inline-flex; align-items: center; gap: 3px; }
+  .kbd {
+    font-family: var(--mono); font-size: 10px; font-weight: 600; line-height: 1;
+    padding: 3px 5px; border-radius: 5px;
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12);
+    border-bottom-width: 2px; color: #d4d4d8;
+  }
+
+  .nav-group-lbl { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dim); padding: 0 10px; margin-bottom: 5px; font-weight: 600; }
+  .nav-list { display: flex; flex-direction: column; gap: 2px; }
+  .nav-btn {
+    width: 100%; text-align: left; background: transparent; border: none; color: var(--muted);
+    padding: 7.5px 10px; border-radius: 7px; font-size: 13px; font-weight: 500;
+    cursor: pointer; display: flex; justify-content: space-between; align-items: center;
+    text-decoration: none; transition: background 0.12s, color 0.12s;
+  }
+  .nav-btn:hover { background: rgba(255,255,255,0.05); color: var(--text); }
+  .nav-btn.active { background: rgba(255,255,255,0.09); color: #fff; font-weight: 600; }
+  .nav-count { font-family: var(--mono); font-size: 11px; color: var(--dim); }
+
+  .sidebar-foot {
+    margin-top: auto; padding: 10px; border-radius: 9px; background: var(--surface);
+    border: 1px solid var(--border); font-size: 12px; display: flex; align-items: center; gap: 9px;
+  }
+  .avatar {
+    width: 26px; height: 26px; border-radius: 99px; background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+    display: grid; place-items: center; font-size: 11px; font-weight: 700;
+  }
+
+  /* Main */
+  .main { display: flex; flex-direction: column; min-width: 0; }
+  .topbar {
+    position: sticky; top: 0; z-index: 40;
+    background: rgba(5, 5, 7, 0.86); backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+    padding: 13px 28px; display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap;
+  }
+  .page-title { font-size: 0.96rem; font-weight: 600; display: flex; align-items: center; gap: 10px; }
+  .sync-meta { font-family: var(--mono); font-size: 11px; color: var(--dim); }
+  .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  .btn {
+    background: var(--surface); border: 1px solid var(--border); color: var(--text);
+    border-radius: 7px; padding: 6.5px 12px; font-size: 12.5px; font-weight: 500;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 6px; text-decoration: none;
+    transition: all 0.14s;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--border-hi); background: var(--surface-2); }
+  .btn.primary { background: #fff; color: #050507; border-color: #fff; font-weight: 600; }
+  .btn.primary:hover:not(:disabled) { opacity: 0.9; }
+  .btn.danger { background: rgba(248,113,113,0.12); border-color: rgba(248,113,113,0.35); color: #fca5a5; }
+  .btn.danger:hover:not(:disabled) { background: rgba(248,113,113,0.22); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .content { padding: 26px 28px 56px; max-width: 1380px; width: 100%; }
+  .view-sec { display: none; }
+  .view-sec.active { display: block; }
+
+  /* KPIs & Cards */
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 22px; }
+  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; }
+  .kpi-lbl { font-size: 11.5px; color: var(--dim); font-weight: 500; }
+  .kpi-val { font-size: 1.65rem; font-weight: 650; letter-spacing: -0.03em; margin: 6px 0 4px; font-variant-numeric: tabular-nums; }
+  .kpi-sub { font-size: 12px; color: var(--muted); }
+
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; overflow: hidden; margin-bottom: 16px; }
+  .card-pad { padding: 16px 18px; }
+  .card-head { padding: 13px 18px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .sec-title { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.07em; margin: 0; }
+  .mono { font-family: var(--mono); }
+
+  .split-2 { display: grid; grid-template-columns: 1.45fr 1fr; gap: 16px; }
+  @media (max-width: 1080px) { .split-2 { grid-template-columns: 1fr; } }
+
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th { text-align: left; font-size: 11px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: 0.06em; padding: 10px 14px; border-bottom: 1px solid var(--border); background: rgba(255,255,255,0.015); }
+  td { padding: 10px 14px; border-bottom: 1px solid rgba(255,255,255,0.045); vertical-align: middle; }
+  tr:last-child td { border-bottom: none; }
+  tr.clickable { cursor: pointer; }
+  tr.clickable:hover td { background: rgba(255,255,255,0.03); }
+
+  .pill { font-family: var(--mono); font-size: 10.5px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: rgba(255,255,255,0.06); color: var(--muted); display: inline-flex; align-items: center; gap: 5px; }
+  .pill.completed, .pill.ready, .pill.ok { background: rgba(74,222,128,0.12); color: #86efac; }
+  .pill.running, .pill.provisioning, .pill.syncing, .pill.installing, .pill.collecting { background: rgba(96,165,250,0.14); color: #93c5fd; }
+  .pill.failed { background: rgba(248,113,113,0.14); color: #fca5a5; }
+  .pill.stopped { background: rgba(251,191,36,0.14); color: #fde68a; }
+
+  /* Preset Cards */
+  .preset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+  .preset-card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px;
+    display: flex; flex-direction: column; gap: 7px; cursor: pointer; transition: all 0.14s;
+  }
+  .preset-card:hover { border-color: var(--border-hi); background: var(--surface-2); transform: translateY(-1px); }
+
+  /* Launcher Form */
+  .mode-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 18px; }
+  .mode-tab {
+    background: var(--surface); border: 1px solid var(--border); color: var(--muted);
+    padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 550; cursor: pointer;
+  }
+  .mode-tab.active { background: #fff; color: #050507; border-color: #fff; font-weight: 650; }
+
+  .hw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 8px; margin-bottom: 14px; }
+  .hw-opt {
+    background: #08090e; border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px;
+    cursor: pointer; text-align: left; color: var(--text); transition: all 0.13s;
+  }
+  .hw-opt:hover { border-color: var(--border-hi); }
+  .hw-opt.sel { border-color: #fff; background: rgba(255,255,255,0.08); box-shadow: inset 0 1px 0 rgba(255,255,255,0.16); }
+  .hw-id { font-family: var(--mono); font-weight: 700; font-size: 13px; display: flex; justify-content: space-between; align-items: center; }
+  .hw-meta { font-size: 11px; color: var(--dim); margin-top: 3px; }
+
+  .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 14px; }
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field label { font-size: 11.5px; color: var(--muted); font-weight: 500; }
+  .in, .sel-in, .ta {
+    background: #07080d; border: 1px solid var(--border); color: #fff; border-radius: 8px;
+    padding: 8px 11px; font-size: 13px; font-family: var(--sans); outline: none; width: 100%;
+  }
+  .in.mono-in, .ta { font-family: var(--mono); font-size: 12px; }
+  .in:focus, .sel-in:focus, .ta:focus { border-color: rgba(255,255,255,0.32); }
+  .in:disabled, .sel-in:disabled { opacity: 0.45; cursor: not-allowed; }
+  .in-row { display: flex; gap: 6px; }
+
+  .toggles { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; padding: 10px 0 14px; }
+  .tog { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); cursor: pointer; user-select: none; }
+  .tog input { accent-color: #fff; width: 15px; height: 15px; }
+  .tog.disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .dropzone {
+    border: 1px dashed rgba(255,255,255,0.2); border-radius: 9px; padding: 14px;
+    text-align: center; font-size: 12.5px; color: var(--muted); cursor: pointer;
+    background: rgba(255,255,255,0.015); transition: all 0.14s; margin-bottom: 14px;
+  }
+  .dropzone:hover, .dropzone.drag { border-color: var(--blue); color: #fff; background: rgba(96,165,250,0.06); }
+
+  .cli-preview {
+    background: #06070b; border: 1px solid var(--border); border-radius: 9px; padding: 11px 14px;
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    font-family: var(--mono); font-size: 12px; color: #d4d4d8; margin-top: 10px;
+  }
+  .cli-preview code { overflow-x: auto; white-space: nowrap; }
+
+  /* Progress Bar */
+  .prog-track { height: 5px; border-radius: 99px; background: rgba(255,255,255,0.08); overflow: hidden; margin-top: 6px; }
+  .prog-fill { height: 100%; background: var(--blue); transition: width 0.25s ease; }
+
+  /* Log Console & Charts */
+  .terminal {
+    background: #040508; color: #d4d4d8; font-family: var(--mono); font-size: 12px; line-height: 1.5;
+    padding: 14px 16px; height: 340px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+    margin: 0;
+  }
+  .chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-bottom: 16px; }
+  .chart-box { background: #08090e; border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  .chart-svg { width: 100%; height: 136px; display: block; }
+  .legend-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 4px; vertical-align: middle; }
+
+  /* AI Model Chat Panel */
+  .chat-box { display: flex; flex-direction: column; }
+  .chat-msgs {
+    background: #040508; padding: 14px 16px; height: 340px; overflow-y: auto;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .chat-empty { color: var(--dim); font-size: 12.5px; margin: auto; text-align: center; max-width: 460px; line-height: 1.5; }
+  .chat-msg {
+    max-width: 86%; padding: 10px 13px; border-radius: 10px; font-size: 13px; line-height: 1.55;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  .chat-msg.user {
+    align-self: flex-end; background: rgba(96,165,250,0.14); border: 1px solid rgba(96,165,250,0.28); color: #fff;
+  }
+  .chat-msg.assistant {
+    align-self: flex-start; background: #0f111a; border: 1px solid var(--border); color: #e4e4e7;
+  }
+  .chat-msg.pending {
+    align-self: flex-start; background: #0f111a; border: 1px solid rgba(96,165,250,0.3); color: #e4e4e7;
+  }
+  .chat-msg.err {
+    align-self: flex-start; background: rgba(248,113,113,0.12); border: 1px solid rgba(248,113,113,0.3); color: #fca5a5; font-family: var(--mono); font-size: 12px;
+  }
+  .chat-meta { font-family: var(--mono); font-size: 10.5px; color: var(--dim); margin-top: 5px; }
+  .chat-foot { padding: 10px 14px; border-top: 1px solid var(--border); display: flex; gap: 8px; align-items: flex-end; }
+  .chat-in {
+    flex: 1; background: #07080d; border: 1px solid var(--border); color: #fff; border-radius: 8px;
+    padding: 9px 11px; font-size: 13px; font-family: var(--sans); outline: none; resize: none; min-height: 40px; max-height: 140px;
+  }
+  .chat-in:focus { border-color: rgba(255,255,255,0.32); }
+  .chat-in:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  /* Overlays */
+  .overlay {
+    position: fixed; inset: 0; background: rgba(3,4,7,0.74); backdrop-filter: blur(10px);
+    display: none; place-items: start center; padding-top: 10vh; z-index: 2000;
+  }
+  .overlay.open { display: grid; }
+  .palette {
+    width: min(650px, 92vw); background: rgba(11,12,18,0.96); border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 14px; overflow: hidden; box-shadow: inset 0 1px 0 rgba(255,255,255,0.1), 0 28px 80px rgba(0,0,0,0.82);
+  }
+  .pal-head { display: flex; align-items: center; gap: 11px; padding: 0 16px; border-bottom: 1px solid var(--border); }
+  .pal-in { flex: 1; background: transparent; border: none; color: #fff; padding: 15px 0; font-size: 14.5px; outline: none; }
+  .pal-list { max-height: 380px; overflow-y: auto; padding: 8px; }
+  .pal-group { font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--dim); padding: 8px 10px 4px; }
+  .pal-item {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 11px;
+    border-radius: 8px; cursor: pointer; font-size: 13px; border: 1px solid transparent;
+  }
+  .pal-item:hover, .pal-item.sel { background: rgba(255,255,255,0.075); border-color: rgba(255,255,255,0.1); }
+  .pal-foot { padding: 9px 14px; border-top: 1px solid var(--border); background: rgba(0,0,0,0.28); display: flex; justify-content: space-between; font-size: 11px; color: var(--dim); }
+
+  .toast {
+    position: fixed; top: 18px; right: 20px; z-index: 3000; background: #14151f;
+    border: 1px solid var(--border-hi); color: #fff; padding: 10px 14px; border-radius: 9px;
+    font-size: 12.5px; display: none; box-shadow: 0 12px 32px rgba(0,0,0,0.6); max-width: 440px;
+  }
+  .toast.show { display: block; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="mark" aria-hidden="true">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+        </svg>
+      </div>
+      <div class="brand-name">train.frenzel.lol</div>
+    </div>
+
+    <button class="cmd-trigger" id="open-cmd" type="button" title="Open Command Bar (Ctrl+K)">
+      <span class="cmd-left"><span class="cmd-prompt">&gt;_</span><span>Command bar…</span></span>
+      <span class="kbd-pair"><span class="kbd">Ctrl</span><span class="kbd">K</span></span>
+    </button>
+
+    <div>
+      <div class="nav-group-lbl">Training Studio</div>
+      <div class="nav-list">
+        <button class="nav-btn active" data-view="overview"><span>Overview</span><span class="nav-count" id="nv-jobs">0</span></button>
+        <button class="nav-btn" data-view="launch"><span>+ New Training Job</span><span class="nav-count">4 modes</span></button>
+        <button class="nav-btn" data-view="aimodels"><span>AI Models (Drive)</span><span class="nav-count" id="nv-aimodels">0</span></button>
+        <button class="nav-btn" data-view="inspector" id="nv-inspect-btn"><span>Run Inspector</span><span class="nav-count" id="nv-cur">—</span></button>
+        <button class="nav-btn" data-view="models"><span>Trained Outputs</span><span class="nav-count" id="nv-drive">0</span></button>
+        <button class="nav-btn" data-view="sessions"><span>Live Colab VMs</span><span class="nav-count" id="nv-vms">0</span></button>
+      </div>
+    </div>
+
+    <div>
+      <div class="nav-group-lbl">Quick Links</div>
+      <div class="nav-list">
+        <a class="nav-btn" href="https://soc.frenzel.lol/" target="_blank" rel="noopener"><span>soc.frenzel.lol</span><span class="nav-count">↗</span></a>
+        <a class="nav-btn" href="https://code.frenzel.lol/" target="_blank" rel="noopener"><span>Code Server IDE</span><span class="nav-count">↗</span></a>
+        <a class="nav-btn" href="https://colab.research.google.com/" target="_blank" rel="noopener"><span>Google Colab Web</span><span class="nav-count">↗</span></a>
+      </div>
+    </div>
+
+    <div class="sidebar-foot">
+      <div class="avatar">PF</div>
+      <div>
+        <div style="font-weight:600">philipp</div>
+        <div style="font-size:11px;color:var(--green)">Authelia SSO · ADC</div>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="page-title">
+        <select class="sel-in mobile-nav" id="mobile-view-sel" style="width:auto;padding:5px 8px;font-size:12px">
+          <option value="overview">Overview</option>
+          <option value="launch">+ New Job</option>
+          <option value="aimodels">AI Models</option>
+          <option value="inspector">Run Inspector</option>
+          <option value="models">Trained Outputs</option>
+          <option value="sessions">Live Colab VMs</option>
+        </select>
+        <span id="view-heading">Overview</span>
+        <span class="sync-meta" id="sync-meta">Syncing Colab budget…</span>
+      </div>
+      <div class="top-actions">
+        <button class="btn" id="btn-refresh" type="button">Sync</button>
+        <button class="btn primary" id="btn-new-top" type="button">+ New Job</button>
+      </div>
+    </header>
+
+    <div class="content">
+      <!-- OVERVIEW -->
+      <section class="view-sec active" id="view-overview">
+        <div class="kpis">
+          <div class="kpi"><div class="kpi-lbl">Compute Units</div><div class="kpi-val" id="k-cu">—</div><div class="kpi-sub" id="k-rate">—</div></div>
+          <div class="kpi"><div class="kpi-lbl">Active VMs</div><div class="kpi-val" id="k-vms">0</div><div class="kpi-sub" id="k-vms-sub">—</div></div>
+          <div class="kpi"><div class="kpi-lbl">Runs</div><div class="kpi-val" id="k-runs">0</div><div class="kpi-sub" id="k-runs-sub">—</div></div>
+          <div class="kpi"><div class="kpi-lbl">Drive Archive</div><div class="kpi-val" id="k-gd">—</div><div class="kpi-sub" id="k-gd-sub">/srv/gdrive/models</div></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="sec-title">Presets</span>
+          </div>
+          <div class="card-pad">
+            <div class="preset-grid" id="ov-presets"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="sec-title">Recent Runs</span>
+            <button class="btn" id="btn-ov-launch" type="button">+ New Job</button>
+          </div>
+          <div style="overflow-x:auto">
+            <table>
+              <thead><tr><th>Job</th><th>Mode</th><th>Hardware</th><th>Status</th><th>Latest Metric</th><th>Artifacts</th><th>Created</th></tr></thead>
+              <tbody id="ov-jobs-body"><tr><td colspan="7" style="color:var(--dim)">No runs yet.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- NEW JOB LAUNCHER -->
+      <section class="view-sec" id="view-launch">
+        <div class="mode-tabs" id="mode-tabs">
+          <button class="mode-tab active" data-mode="script_repo" type="button">Script / Repo</button>
+          <button class="mode-tab" data-mode="llm_preset" type="button">LLM Fine-Tune</button>
+          <button class="mode-tab" data-mode="notebook" type="button">Notebook</button>
+          <button class="mode-tab" data-mode="interactive_vm" type="button">Interactive VM</button>
+        </div>
+
+        <div class="card card-pad">
+          <div class="sec-title" style="margin-bottom:10px">Hardware</div>
+          <div class="hw-grid" id="hw-grid"></div>
+
+          <div class="toggles">
+            <label class="tog" id="lbl-highmem"><input type="checkbox" id="f-highmem"> High-RAM</label>
+            <label class="tog"><input type="checkbox" id="f-autostop" checked> Auto-stop VM</label>
+            <label class="tog"><input type="checkbox" id="f-drivesync" checked> Sync outputs to Drive</label>
+          </div>
+
+          <div class="sec-title" style="margin:6px 0 10px">Configuration</div>
+
+          <div class="form-grid">
+            <div class="field"><label>Job Name</label><input class="in" id="f-name" placeholder="job-name"></div>
+            <div class="field">
+              <label>Drive Model</label>
+              <select class="sel-in mono-in" id="f-drive-model">
+                <option value="">None</option>
+              </select>
+            </div>
+            <div class="field"><label>Pip Packages</label><input class="in mono-in" id="f-packages" placeholder="pkg1, pkg2"></div>
+          </div>
+
+          <div id="mode-script_repo">
+            <div class="dropzone" id="drop-script">Drop <strong>.py</strong> or click to upload</div>
+            <input type="file" id="file-script" style="display:none" accept=".py">
+            <div class="form-grid">
+              <div class="field">
+                <label>Script Path</label>
+                <div class="in-row">
+                  <input class="in mono-in" id="f-script" placeholder="/root/project/train.py">
+                  <button class="btn" type="button" data-browse-root="workspace" data-browse-target="f-script">Browse</button>
+                </div>
+              </div>
+              <div class="field">
+                <label>Sync Directory</label>
+                <div class="in-row">
+                  <input class="in mono-in" id="f-sync" placeholder="/root/project">
+                  <button class="btn" type="button" data-browse-root="workspace" data-browse-target="f-sync" data-browse-dir="1">Browse</button>
+                </div>
+              </div>
+              <div class="field">
+                <label>requirements.txt</label>
+                <div class="in-row">
+                  <input class="in mono-in" id="f-req" placeholder="/root/project/requirements.txt">
+                  <button class="btn" type="button" data-browse-root="workspace" data-browse-target="f-req">Browse</button>
+                </div>
+              </div>
+              <div class="field">
+                <label>Dataset</label>
+                <div class="in-row">
+                  <input class="in mono-in" id="f-dataset" placeholder="/srv/gdrive/models/dataset.jsonl">
+                  <button class="btn" type="button" data-browse-root="gdrive" data-browse-target="f-dataset">Drive</button>
+                </div>
+              </div>
+            </div>
+            <div class="form-grid">
+              <div class="field"><label>CLI Args</label><input class="in mono-in" id="f-args" placeholder="--epochs 20"></div>
+              <div class="field"><label>Env Vars</label><textarea class="ta" id="f-env" rows="2" placeholder="KEY=VALUE"></textarea></div>
+            </div>
+          </div>
+
+          <div id="mode-llm_preset" style="display:none">
+            <div class="form-grid">
+              <div class="field">
+                <label>Preset</label>
+                <select class="sel-in" id="llm-preset">
+                  <option value="llm-unsloth-qlora">Unsloth 4-bit QLoRA</option>
+                  <option value="llm-hf-trl-lora">HF Transformers + PEFT + TRL</option>
+                </select>
+              </div>
+              <div class="field"><label>Base Model</label><input class="in mono-in" id="llm-model" value="unsloth/Qwen2.5-7B-Instruct-bnb-4bit"></div>
+              <div class="field">
+                <label>Dataset</label>
+                <div class="in-row">
+                  <input class="in mono-in" id="llm-dataset" value="yahma/alpaca-cleaned">
+                  <button class="btn" type="button" data-browse-root="gdrive" data-browse-target="llm-dataset">Drive</button>
+                </div>
+              </div>
+              <div class="field"><label>Text Field</label><input class="in mono-in" id="llm-field" value="text"></div>
+              <div class="field"><label>LoRA r / Alpha</label><div class="in-row"><input class="in mono-in" id="llm-r" type="number" value="16"><input class="in mono-in" id="llm-alpha" type="number" value="16"></div></div>
+              <div class="field"><label>Epochs / Max Steps</label><div class="in-row"><input class="in mono-in" id="llm-epochs" type="number" step="0.5" value="1"><input class="in mono-in" id="llm-steps" type="number" value="120"></div></div>
+              <div class="field"><label>Batch / Grad Accum</label><div class="in-row"><input class="in mono-in" id="llm-bs" type="number" value="2"><input class="in mono-in" id="llm-ga" type="number" value="4"></div></div>
+              <div class="field"><label>LR / Max Seq Len</label><div class="in-row"><input class="in mono-in" id="llm-lr" value="2e-4"><input class="in mono-in" id="llm-seq" type="number" value="2048"></div></div>
+            </div>
+            <div class="toggles" style="padding-top:0">
+              <label class="tog"><input type="checkbox" id="llm-4bit" checked> 4-bit QLoRA</label>
+              <label class="tog"><input type="checkbox" id="llm-merged"> Export merged 16-bit</label>
+            </div>
+          </div>
+
+          <div id="mode-notebook" style="display:none">
+            <div class="dropzone" id="drop-nb">Drop <strong>.ipynb</strong> or click to upload</div>
+            <input type="file" id="file-nb" style="display:none" accept=".ipynb">
+            <div class="form-grid">
+              <div class="field">
+                <label>Notebook Path</label>
+                <div class="in-row">
+                  <input class="in mono-in" id="f-nb" placeholder="/root/train.ipynb">
+                  <button class="btn" type="button" data-browse-root="workspace" data-browse-target="f-nb">Browse</button>
+                </div>
+              </div>
+              <div class="field">
+                <label>Sync Directory</label>
+                <div class="in-row">
+                  <input class="in mono-in" id="f-nb-sync" placeholder="/root/experiments">
+                  <button class="btn" type="button" data-browse-root="workspace" data-browse-target="f-nb-sync" data-browse-dir="1">Browse</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="mode-interactive_vm" style="display:none">
+            <div class="form-grid">
+              <div class="field"><label>Session Name</label><input class="in mono-in" id="f-sess" placeholder="dev-a100"></div>
+              <div class="field">
+                <label>Sync Directory</label>
+                <div class="in-row">
+                  <input class="in mono-in" id="f-vm-sync" placeholder="/root/project">
+                  <button class="btn" type="button" data-browse-root="workspace" data-browse-target="f-vm-sync" data-browse-dir="1">Browse</button>
+                </div>
+              </div>
+              <div class="field"><label>Startup Command</label><input class="in mono-in" id="f-startup" placeholder="nvidia-smi"></div>
+            </div>
+          </div>
+
+          <div style="display:flex;justify-content:flex-end;margin-top:8px">
+            <button class="btn primary" id="btn-submit-job" type="button" style="padding:9px 20px;font-size:13.5px">Launch</button>
+          </div>
+
+          <div class="cli-preview">
+            <code id="cli-cmd-preview">ctrain run train.py --gpu A100</code>
+            <button class="btn" id="btn-copy-cli" type="button" style="padding:4px 9px;font-size:11px">Copy CLI</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- AI MODELS LIBRARY -->
+      <section class="view-sec" id="view-aimodels">
+        <div class="card card-pad">
+          <div class="sec-title" style="margin-bottom:10px">Pull from HuggingFace</div>
+          <div class="form-grid" style="margin-bottom:0">
+            <div class="field"><label>Repo ID</label><input class="in mono-in" id="hf-pull-repo" placeholder="Qwen/Qwen3.8-27B-FP8"></div>
+            <div class="field"><label>Folder Name</label><input class="in mono-in" id="hf-pull-name" placeholder="auto"></div>
+            <div class="field"><label>HF Token</label><div class="in-row"><input class="in mono-in" id="hf-pull-tok" type="password" placeholder="hf_…"><button class="btn primary" id="btn-hf-pull" type="button">Pull</button></div></div>
+          </div>
+          <div id="hf-pulls-live" style="margin-top:12px"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="sec-title">AI Models</span>
+            <div style="display:flex;gap:8px;align-items:center">
+              <select class="sel-in mono-in" id="ai-load-hw" style="width:96px;padding:4px 8px;font-size:12px">
+                <option value="A100">A100</option>
+                <option value="H100">H100</option>
+                <option value="G4">G4</option>
+                <option value="L4">L4</option>
+                <option value="T4">T4</option>
+                <option value="CPU">CPU</option>
+              </select>
+              <button class="btn" id="btn-aimodels-refresh" type="button">Refresh</button>
+            </div>
+          </div>
+          <div class="card-pad">
+            <div class="preset-grid" id="aimodels-grid" style="grid-template-columns:repeat(auto-fill,minmax(310px,1fr))">
+              <div style="color:var(--dim);font-size:13px">Loading…</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- LIVE RUN INSPECTOR -->
+      <section class="view-sec" id="view-inspector">
+        <div id="insp-empty" class="card card-pad" style="color:var(--muted)">Select a run from Overview.</div>
+        <div id="insp-wrap" style="display:none">
+          <div class="card card-pad" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
+            <div>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                <strong id="in-name" style="font-size:1.08rem">—</strong>
+                <span class="pill" id="in-status">—</span>
+                <span class="mono" id="in-id" style="font-size:11.5px;color:var(--dim)">—</span>
+              </div>
+              <div id="in-meta" style="font-size:12px;color:var(--muted);margin-top:5px">—</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <a class="btn" id="in-colab-url" href="#" target="_blank" rel="noopener" style="display:none">Colab UI ↗</a>
+              <button class="btn" id="in-interrupt-btn" type="button" style="display:none">Interrupt</button>
+              <button class="btn danger" id="in-stop-btn" type="button">Stop VM</button>
+            </div>
+          </div>
+
+          <div class="chart-grid">
+            <div class="chart-box">
+              <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+                <span class="sec-title">Loss</span>
+                <span class="mono" id="ch-loss-val" style="font-size:11.5px;color:var(--blue)">—</span>
+              </div>
+              <svg class="chart-svg" id="svg-loss" viewBox="0 0 400 136"></svg>
+            </div>
+            <div class="chart-box">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+                <span class="sec-title">
+                  <span class="legend-dot" style="background:#4ade80"></span>GPU &amp;
+                  <span class="legend-dot" style="background:#c084fc;margin-left:4px"></span>VRAM
+                </span>
+                <div style="display:flex;align-items:center;gap:8px">
+                  <span class="mono" id="ch-gpu-val" style="font-size:11.5px;color:var(--green)">—</span>
+                  <button class="btn" id="btn-sample-gpu" type="button" style="padding:2px 8px;font-size:10.5px">Sample</button>
+                </div>
+              </div>
+              <svg class="chart-svg" id="svg-gpu" viewBox="0 0 400 136"></svg>
+            </div>
+          </div>
+
+          <!-- API Access -->
+          <div class="card card-pad" id="in-api-card" style="display:none">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+              <span class="sec-title">API</span>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button class="btn" id="btn-api-curl" type="button" style="padding:4px 9px;font-size:11px">Copy curl</button>
+                <button class="btn" id="btn-api-py" type="button" style="padding:4px 9px;font-size:11px">Copy Python</button>
+                <button class="btn" id="btn-api-rotate" type="button" style="padding:4px 9px;font-size:11px">Rotate</button>
+              </div>
+            </div>
+            <div class="form-grid" style="margin-bottom:0">
+              <div class="field">
+                <label>Base URL</label>
+                <div class="in-row">
+                  <input class="in mono-in" id="api-base-url" readonly value="https://train.frenzel.lol/v1">
+                  <button class="btn" id="btn-copy-api-url" type="button" style="padding:5px 9px;font-size:11px">Copy</button>
+                </div>
+              </div>
+              <div class="field">
+                <label>Model</label>
+                <div class="in-row">
+                  <input class="in mono-in" id="api-model-id" readonly value="—">
+                  <button class="btn" id="btn-copy-api-model" type="button" style="padding:5px 9px;font-size:11px">Copy</button>
+                </div>
+              </div>
+              <div class="field">
+                <label>API Key</label>
+                <div class="in-row">
+                  <input class="in mono-in" id="api-key-val" type="text" readonly value="">
+                  <button class="btn primary" id="btn-copy-api-key" type="button" style="padding:5px 10px;font-size:11px">Copy</button>
+                  <button class="btn" id="btn-toggle-api-key" type="button" style="padding:5px 9px;font-size:11px">Show</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Chat -->
+          <div class="card chat-box" id="in-chat-card" style="display:none">
+            <div class="card-head">
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                <span class="sec-title">Chat</span>
+                <span class="pill ok" id="chat-model-badge">—</span>
+                <span class="sync-meta" id="chat-state-meta"></span>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <label class="tog" style="font-size:11.5px"><input type="checkbox" id="chat-think"> Thinking</label>
+                <select class="sel-in mono-in" id="chat-maxtok" style="width:92px;padding:3px 7px;font-size:11px">
+                  <option value="256">256 tok</option>
+                  <option value="512" selected>512 tok</option>
+                  <option value="1024">1024 tok</option>
+                  <option value="2048">2048 tok</option>
+                </select>
+                <button class="btn" id="btn-chat-stop" type="button" style="display:none;padding:3px 9px;font-size:11px">Stop</button>
+                <button class="btn" id="btn-chat-clear" type="button" style="padding:3px 9px;font-size:11px">Clear</button>
+              </div>
+            </div>
+            <div class="chat-msgs" id="chat-msgs"></div>
+            <div class="chat-foot">
+              <textarea class="chat-in" id="chat-input" rows="1" placeholder="Message…"></textarea>
+              <button class="btn primary" id="btn-chat-send" type="button" style="padding:9px 16px">Send</button>
+            </div>
+          </div>
+
+          <div class="split-2">
+            <div class="card">
+              <div class="card-head">
+                <span class="sec-title">Logs &amp; Exec</span>
+                <button class="btn" id="btn-copy-logs" type="button" style="padding:3px 9px;font-size:11px">Copy</button>
+              </div>
+              <pre class="terminal" id="in-logs"></pre>
+              <div style="padding:10px 14px;border-top:1px solid var(--border);display:flex;gap:8px;align-items:center">
+                <input class="in mono-in" id="in-exec-code" placeholder="!shell for shell">
+                <button class="btn" id="in-exec-btn" type="button">Exec</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <span class="sec-title">Artifacts</span>
+                <span class="mono" id="in-drive-path" style="font-size:11px;color:var(--dim)">—</span>
+              </div>
+              <div class="card-pad" id="in-artifacts" style="font-size:12.5px;color:var(--muted)">No artifacts.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- DRIVE MODELS -->
+      <section class="view-sec" id="view-models">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <span class="sec-title">Trained Outputs</span>
+              <span class="mono" id="drive-cur-path" style="font-size:11.5px;color:var(--dim);margin-left:8px">/srv/gdrive/models</span>
+            </div>
+            <button class="btn" id="btn-drive-up" type="button" disabled>↑ Parent</button>
+          </div>
+          <table>
+            <thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Action</th></tr></thead>
+            <tbody id="drive-tbody"><tr><td colspan="4" style="color:var(--dim)">Loading…</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- LIVE SESSIONS -->
+      <section class="view-sec" id="view-sessions">
+        <div class="card">
+          <div class="card-head">
+            <span class="sec-title">Live Sessions</span>
+            <button class="btn" id="btn-sync-sess" type="button">Refresh</button>
+          </div>
+          <div style="overflow-x:auto">
+            <table>
+              <thead><tr><th>Session / Endpoint</th><th>Hardware</th><th>Shape</th><th>State</th><th>Action</th></tr></thead>
+              <tbody id="sess-tbody"><tr><td colspan="5" style="color:var(--dim)">No active Colab runtimes.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- Command Palette -->
+<div class="overlay" id="cmd-overlay">
+  <div class="palette" role="dialog" aria-modal="true" aria-label="Command Bar">
+    <div class="pal-head">
+      <span class="cmd-prompt" style="color:var(--blue)">&gt;_</span>
+      <input class="pal-in" id="pal-in" placeholder="Launch preset, jump to run, load AI model, or switch view…" autocomplete="off">
+      <span class="kbd">ESC</span>
+    </div>
+    <div class="pal-list" id="pal-list"></div>
+    <div class="pal-foot">
+      <span><span class="kbd">↑</span> <span class="kbd">↓</span> Navigate · <span class="kbd">↵</span> Execute</span>
+      <span class="mono" style="color:var(--green)">train.frenzel.lol</span>
+    </div>
+  </div>
+</div>
+
+<!-- File Browser Modal -->
+<div class="overlay" id="browse-overlay">
+  <div class="palette" style="width:min(700px,94vw)">
+    <div class="pal-head" style="padding:12px 16px;justify-content:space-between">
+      <div><strong id="br-title">Browse Files</strong> <span class="mono" id="br-path" style="font-size:11.5px;color:var(--dim)">/</span></div>
+      <div style="display:flex;gap:6px">
+        <button class="btn" id="br-up" type="button">↑ Up</button>
+        <button class="btn primary" id="br-use-dir" type="button" style="display:none">Select This Folder</button>
+        <button class="btn" id="br-close" type="button">Close</button>
+      </div>
+    </div>
+    <div class="pal-list" id="br-list" style="max-height:420px"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const encPath = (p) => String(p ?? '').split('/').map(encodeURIComponent).join('/');
+const fmtBytes = (b) => {
+  if (b == null || b === 0) return '—';
+  const u = ['B','KB','MB','GB','TB']; let i = 0, v = Number(b);
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return `${v.toFixed(i ? 1 : 0)} ${u[i]}`;
+};
+const relTime = (iso) => {
+  if (!iso) return '—';
+  const sec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (sec < 60) return `${sec}s ago`;
+  if (sec < 3600) return `${Math.floor(sec/60)}m ago`;
+  if (sec < 86400) return `${Math.floor(sec/3600)}h ago`;
+  return `${Math.floor(sec/86400)}d ago`;
+};
+const fmtClock = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+};
+
+const TERMINAL_STATES = new Set(['completed', 'failed', 'stopped']);
+const ACTIVE_EXEC_STATES = new Set(['ready', 'running', 'syncing', 'installing', 'collecting']);
+
+let S = {
+  overview: null,
+  jobs: [],
+  selectedHw: 'A100',
+  mode: 'script_repo',
+  activeJobId: null,
+  activeJobObj: null,
+  sse: null,
+  inspTimer: null,
+  inspSeq: 0,
+  lastSseRefresh: 0,
+  chats: {},
+  chatBusyByJob: {},
+  chatMetaByJob: {},
+  chatPendingByJob: {},
+  chatRenderSig: '',
+  execBusy: false,
+  pullTimer: null,
+  toastTimer: null,
+  drivePath: '',
+  driveParent: '',
+};
+let browseCtx = { root: 'workspace', targetInput: '', dirOnly: false, curPath: '', parent: '', absBase: '' };
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  if (S.toastTimer) clearTimeout(S.toastTimer);
+  S.toastTimer = setTimeout(() => el.classList.remove('show'), 4200);
+}
+
+const TITLES = {
+  overview: 'Overview',
+  launch: 'New Job',
+  aimodels: 'AI Models',
+  inspector: 'Run Inspector',
+  models: 'Trained Outputs',
+  sessions: 'Live VMs',
+};
+
+function switchView(v, updateHash = true) {
+  document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === v));
+  document.querySelectorAll('.view-sec').forEach(x => x.classList.toggle('active', x.id === 'view-' + v));
+  document.getElementById('view-heading').textContent = TITLES[v] || 'Overview';
+  const mob = document.getElementById('mobile-view-sel');
+  if (mob) mob.value = v;
+  if (updateHash) {
+    const newHash = v === 'inspector' && S.activeJobId ? `#inspector/${encodeURIComponent(S.activeJobId)}` : `#${v}`;
+    if (location.hash !== newHash) history.replaceState(null, '', newHash);
+  }
+  if (v === 'models') loadDrive(S.drivePath);
+  if (v === 'aimodels') loadAiModels();
+  if (v === 'inspector' && S.activeJobId) refreshInspector(true);
+}
+document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.addEventListener('click', () => switchView(b.dataset.view)));
+document.getElementById('mobile-view-sel').addEventListener('change', (e) => switchView(e.target.value));
+document.getElementById('btn-new-top').onclick = () => switchView('launch');
+document.getElementById('btn-ov-launch').onclick = () => switchView('launch');
+
+function setMode(m) {
+  S.mode = m;
+  document.querySelectorAll('.mode-tab').forEach(b => b.classList.toggle('active', b.dataset.mode === m));
+  ['script_repo', 'llm_preset', 'notebook', 'interactive_vm'].forEach(k => {
+    document.getElementById('mode-' + k).style.display = k === m ? 'block' : 'none';
+  });
+  document.getElementById('f-autostop').checked = m !== 'interactive_vm';
+  updateCliPreview();
+}
+document.querySelectorAll('.mode-tab').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+
+function syncHighMemToggle() {
+  const hwMeta = (S.overview?.hardware || []).find(h => h.id === S.selectedHw);
+  const ok = hwMeta ? Boolean(hwMeta.high_mem_ok) : true;
+  const cb = document.getElementById('f-highmem');
+  const lbl = document.getElementById('lbl-highmem');
+  cb.disabled = !ok;
+  if (!ok) cb.checked = false;
+  lbl.classList.toggle('disabled', !ok);
+}
+
+function selectHw(id) {
+  S.selectedHw = id;
+  document.querySelectorAll('.hw-opt').forEach(b => b.classList.toggle('sel', b.dataset.hw === id));
+  syncHighMemToggle();
+  updateCliPreview();
+}
+
+function updateCliPreview() {
+  const hw = S.selectedHw;
+  const hwFlag = hw === 'CPU' ? '--cpu' : (hw.startsWith('V') ? `--tpu ${hw}` : `--gpu ${hw}`);
+  const hmCb = document.getElementById('f-highmem');
+  const hm = (!hmCb.disabled && hmCb.checked) ? ' --high-mem' : '';
+  const keep = !document.getElementById('f-autostop').checked ? ' --keep' : '';
+  const dm = document.getElementById('f-drive-model')?.value?.trim() || '';
+  const dmFlag = dm ? ` --drive-model ${dm}` : '';
+  let cmd = '';
+  if (S.mode === 'script_repo') {
+    const sp = document.getElementById('f-script').value.trim() || 'train.py';
+    const sync = document.getElementById('f-sync').value.trim();
+    const req = document.getElementById('f-req').value.trim();
+    cmd = `ctrain run ${sp} ${hwFlag}${hm}${keep}${dmFlag}${sync ? ' --sync ' + sync : ''}${req ? ' --req ' + req : ''}`;
+  } else if (S.mode === 'llm_preset') {
+    const pre = document.getElementById('llm-preset').value;
+    const mod = dm ? `/content/models/${dm}` : document.getElementById('llm-model').value.trim();
+    const ds = document.getElementById('llm-dataset').value.trim();
+    cmd = `ctrain preset run ${pre} ${hwFlag}${hm}${dmFlag} --model ${mod} --dataset ${ds}${keep}`;
+  } else if (S.mode === 'notebook') {
+    const nb = document.getElementById('f-nb').value.trim() || 'experiment.ipynb';
+    cmd = `ctrain run ${nb} ${hwFlag}${hm}${keep}${dmFlag}`;
+  } else {
+    const sn = document.getElementById('f-sess').value.trim() || 'dev-vm';
+    cmd = dm ? `ctrain models load ${dm} ${hwFlag}${hm}` : `ctrain vm up ${hwFlag}${hm} --name ${sn}`;
+  }
+  document.getElementById('cli-cmd-preview').textContent = cmd;
+}
+document.querySelectorAll('#view-launch input, #view-launch select').forEach(el => el.addEventListener('input', updateCliPreview));
+document.getElementById('btn-copy-cli').onclick = () => {
+  navigator.clipboard?.writeText(document.getElementById('cli-cmd-preview').textContent);
+  toast('Copied CLI command to clipboard');
+};
+
+function populateDriveModelSelect(models) {
+  const dmSel = document.getElementById('f-drive-model');
+  if (!dmSel) return;
+  const curVal = dmSel.value;
+  dmSel.innerHTML = '<option value="">None</option>' +
+    (models || []).map(m => {
+      const sz = m.size_gb != null ? `${m.size_gb} GB` : 'Drive';
+      return `<option value="${esc(m.name)}">${esc(m.name)} (${sz} · ${esc((m.formats||[]).join(', '))})</option>`;
+    }).join('');
+  if (curVal && Array.from(dmSel.options).some(o => o.value === curVal)) dmSel.value = curVal;
+}
+
+function renderOverview() {
+  const ov = S.overview || {};
+  const u = ov.usage || {};
+  const cnt = ov.counts || {};
+  const gd = ov.gdrive || {};
+  document.getElementById('k-cu').textContent = u.balance_cu != null ? `${Number(u.balance_cu).toFixed(2)} CU` : (u.ok ? '—' : 'Unavailable');
+  document.getElementById('k-rate').textContent = u.usage_rate_per_hr != null ? `Burn rate: ${Number(u.usage_rate_per_hr).toFixed(2)} CU/hr` : (u.error || 'ADC authenticated');
+  document.getElementById('k-vms').textContent = `${cnt.active_sessions ?? 0}`;
+  const liveGpuJob = S.jobs.find(j => !TERMINAL_STATES.has(j.status) && j.latest_metric && j.latest_metric.gpu_util != null);
+  if (liveGpuJob) {
+    const lm = liveGpuJob.latest_metric;
+    const vu = (Number(lm.vram_used_mb || 0) / 1024).toFixed(1);
+    const vt = (Number(lm.vram_total_mb || 0) / 1024).toFixed(1);
+    const vp = lm.vram_total_mb ? Math.round((Number(lm.vram_used_mb || 0) / Number(lm.vram_total_mb)) * 100) : 0;
+    const tp = lm.gpu_temp_c != null ? ` · ${Math.round(Number(lm.gpu_temp_c))}°C` : '';
+    document.getElementById('k-vms-sub').textContent = `GPU ${Math.round(Number(lm.gpu_util))}% · VRAM ${vu}/${vt} GB (${vp}%)${tp}`;
+  } else {
+    document.getElementById('k-vms-sub').textContent = '—';
+  }
+  document.getElementById('k-runs').textContent = `${cnt.total_jobs ?? 0}`;
+  document.getElementById('k-runs-sub').textContent = `${cnt.active_jobs ?? 0} active · ${cnt.completed_jobs ?? 0} completed · ${cnt.failed_jobs ?? 0} failed`;
+  document.getElementById('k-gd').textContent = gd.ok ? `${gd.files_count} files` : 'Unmounted';
+  document.getElementById('k-gd-sub').textContent = gd.ok ? `${gd.size_mb} MB in /srv/gdrive/models` : '/srv/gdrive/models';
+
+  document.getElementById('nv-jobs').textContent = `${cnt.total_jobs ?? 0}`;
+  document.getElementById('nv-vms').textContent = `${cnt.active_sessions ?? 0}`;
+  document.getElementById('nv-drive').textContent = `${gd.files_count ?? 0}`;
+  document.getElementById('nv-aimodels').textContent = `${cnt.ai_models ?? 0}`;
+
+  populateDriveModelSelect(ov.ai_models || []);
+
+  const hwList = ov.hardware || [];
+  if (hwList.length && !document.getElementById('hw-grid').children.length) {
+    document.getElementById('hw-grid').innerHTML = hwList.map(h => `
+      <button type="button" class="hw-opt ${h.id === S.selectedHw ? 'sel' : ''}" data-hw="${esc(h.id)}">
+        <div class="hw-id"><span>${esc(h.id)}</span><span style="font-size:10px;color:var(--dim)">${esc(h.kind.toUpperCase())}</span></div>
+        <div class="hw-meta">${esc(h.label)}</div>
+        <div class="hw-meta">${esc(h.vram)}</div>
+      </button>`).join('');
+    syncHighMemToggle();
+  }
+
+  document.getElementById('ov-presets').innerHTML = (ov.presets || []).map(p => `
+    <div class="preset-card" data-preset-id="${esc(p.id)}">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <strong style="font-size:13.5px">${esc(p.name)}</strong>
+        <span class="pill">${esc(p.default_hardware)}</span>
+      </div>
+      <div style="font-size:12px;color:var(--muted);line-height:1.45">${esc(p.desc)}</div>
+      <div class="mono" style="font-size:11px;color:var(--blue);margin-top:auto">Configure &amp; Launch →</div>
+    </div>`).join('');
+
+  const tbody = document.getElementById('ov-jobs-body');
+  if (!S.jobs.length) {
+    tbody.innerHTML = '<tr><td colspan="7" style="color:var(--dim)">No runs yet — launch your first training job above or run <code>ctrain run train.py</code>.</td></tr>';
+  } else {
+    tbody.innerHTML = S.jobs.map(j => {
+      const m = j.latest_metric || {};
+      const mParts = [];
+      if (m.loss != null) mParts.push(`loss ${Number(m.loss).toFixed(4)}`);
+      if (m.gpu_util != null) {
+        let gStr = `GPU ${Math.round(Number(m.gpu_util))}%`;
+        if (m.vram_total_mb) {
+          const vu = (Number(m.vram_used_mb || 0) / 1024).toFixed(1);
+          const vt = (Number(m.vram_total_mb) / 1024).toFixed(1);
+          const vp = Math.round((Number(m.vram_used_mb || 0) / Number(m.vram_total_mb)) * 100);
+          gStr += ` · VRAM ${vu}/${vt} GB (${vp}%)`;
+        }
+        if (m.gpu_temp_c != null) gStr += ` · ${Math.round(Number(m.gpu_temp_c))}°C`;
+        mParts.push(gStr);
+      }
+      const mStr = mParts.length ? mParts.join(' · ') : '—';
+      return `<tr class="clickable" data-open-job="${esc(j.id)}">
+        <td><strong>${esc(j.name)}</strong><div class="mono" style="font-size:11px;color:var(--dim)">${esc(j.id)}</div></td>
+        <td class="mono" style="color:var(--muted)">${esc(j.mode)}</td>
+        <td class="mono">${esc(j.gpu_detected || j.hardware)}</td>
+        <td><span class="pill ${esc(j.status)}">${esc(j.status)}</span></td>
+        <td class="mono" style="color:var(--blue)">${esc(mStr)}</td>
+        <td class="mono">${j.artifacts_count}</td>
+        <td class="mono" style="color:var(--dim)">${relTime(j.created_at)}</td>
+      </tr>`;
+    }).join('');
+  }
+
+  const sessions = ov.sessions || [];
+  document.getElementById('sess-tbody').innerHTML = sessions.length ? sessions.map(ss => {
+    const ref = ss.endpoint || ss.name;
+    const epSub = ss.endpoint && ss.endpoint !== ss.name ? `<div class="mono" style="font-size:11px;color:var(--dim)">${esc(ss.endpoint)}</div>` : '';
+    const inspectBtn = ss.job_id ? `<button class="btn" type="button" data-open-job="${esc(ss.job_id)}" style="margin-right:6px">Inspect</button>` : '';
+    return `<tr>
+      <td class="mono"><strong>${esc(ss.name)}</strong>${ss.orphan ? ' <span class="pill">external</span>' : ''}${epSub}</td>
+      <td class="mono">${esc(ss.hardware || '—')}</td>
+      <td class="mono" style="color:var(--muted)">${esc(ss.shape || 'Standard')}</td>
+      <td><span class="pill ${esc(ss.state || 'ok')}">${esc(ss.state || 'active')}</span></td>
+      <td>${inspectBtn}<button class="btn danger" type="button" data-stop-session="${esc(ref)}">Stop VM</button></td>
+    </tr>`;
+  }).join('') : '<tr><td colspan="5" style="color:var(--dim)">No active Colab sessions (0.00 CU/hr).</td></tr>';
+
+  document.getElementById('sync-meta').textContent = `Synced ${new Date().toLocaleTimeString()}`;
+}
+
+function applyPreset(id) {
+  const p = (S.overview?.presets || []).find(x => x.id === id);
+  if (!p) return;
+  selectHw(p.default_hardware || 'A100');
+  setMode(p.mode);
+  if (p.mode === 'llm_preset') {
+    document.getElementById('llm-preset').value = p.id;
+    document.getElementById('llm-model').value = p.params.base_model || '';
+    document.getElementById('llm-dataset').value = p.params.dataset || '';
+    document.getElementById('llm-field').value = p.params.dataset_text_field || 'text';
+    document.getElementById('llm-r').value = p.params.lora_r ?? 16;
+    document.getElementById('llm-alpha').value = p.params.lora_alpha ?? 16;
+    document.getElementById('llm-epochs').value = p.params.epochs ?? 1;
+    document.getElementById('llm-steps').value = p.params.max_steps ?? 120;
+    document.getElementById('llm-bs').value = p.params.batch_size ?? 2;
+    document.getElementById('llm-ga').value = p.params.grad_accum ?? 4;
+    document.getElementById('llm-lr').value = p.params.learning_rate ?? 2e-4;
+    document.getElementById('llm-seq').value = p.params.max_seq_len ?? 2048;
+  }
+  document.getElementById('f-name').value = p.id;
+  switchView('launch');
+  updateCliPreview();
+}
+
+// Drag & Drop Uploads
+function wireDrop(zoneId, fileId, targetInputId, kind) {
+  const zone = document.getElementById(zoneId);
+  const inp = document.getElementById(fileId);
+  const origHtml = zone.innerHTML;
+  const doUpload = async (file) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('kind', kind);
+    zone.textContent = `Uploading ${file.name}…`;
+    try {
+      const resp = await fetch('/api/jobs/upload', { method: 'POST', body: fd });
+      const d = await resp.json().catch(() => ({}));
+      if (!resp.ok || !d.ok) {
+        zone.innerHTML = origHtml;
+        toast(d.detail || `Upload failed (HTTP ${resp.status})`);
+        return;
+      }
+      document.getElementById(targetInputId).value = d.path;
+      if (!document.getElementById('f-name').value) document.getElementById('f-name').value = file.name.replace(/\.[^.]+$/, '');
+      zone.innerHTML = `Uploaded <strong>${esc(file.name)}</strong> (${fmtBytes(d.size_bytes)})`;
+      updateCliPreview();
+    } catch (err) {
+      zone.innerHTML = origHtml;
+      toast(`Upload error: ${err.message || err}`);
+    } finally {
+      inp.value = '';
+    }
+  };
+  zone.onclick = () => inp.click();
+  inp.onchange = () => { if (inp.files[0]) doUpload(inp.files[0]); };
+  zone.ondragover = (e) => { e.preventDefault(); zone.classList.add('drag'); };
+  zone.ondragleave = () => zone.classList.remove('drag');
+  zone.ondrop = (e) => { e.preventDefault(); zone.classList.remove('drag'); if (e.dataTransfer.files[0]) doUpload(e.dataTransfer.files[0]); };
+}
+wireDrop('drop-script', 'file-script', 'f-script', 'script');
+wireDrop('drop-nb', 'file-nb', 'f-nb', 'notebook');
+
+function numOr(val, fallback) {
+  const n = Number(val);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+// Submit New Job
+document.getElementById('btn-submit-job').onclick = async () => {
+  const btn = document.getElementById('btn-submit-job');
+  const dm = document.getElementById('f-drive-model').value.trim();
+
+  if (S.mode === 'script_repo' && !document.getElementById('f-script').value.trim()) {
+    toast('Script path is required for script_repo mode');
+    return;
+  }
+  if (S.mode === 'notebook' && !document.getElementById('f-nb').value.trim()) {
+    toast('Notebook path is required for notebook mode');
+    return;
+  }
+  if (S.mode === 'llm_preset') {
+    if (!dm && !document.getElementById('llm-model').value.trim()) {
+      toast('Base model or Drive model is required');
+      return;
+    }
+    if (!document.getElementById('llm-dataset').value.trim()) {
+      toast('Dataset is required');
+      return;
+    }
+  }
+
+  btn.disabled = true;
+  try {
+    const envObj = {};
+    for (const rawLn of (document.getElementById('f-env').value || '').split(/\r?\n/)) {
+      const ln = rawLn.trim();
+      if (!ln || !ln.includes('=')) continue;
+      const idx = ln.indexOf('=');
+      const k = ln.slice(0, idx).trim();
+      if (k) envObj[k] = ln.slice(idx + 1).trim();
+    }
+    const pkgs = (document.getElementById('f-packages').value || '').split(',').map(x => x.trim()).filter(Boolean);
+    const hmCb = document.getElementById('f-highmem');
+    const body = {
+      name: document.getElementById('f-name').value.trim(),
+      mode: S.mode,
+      hardware: S.selectedHw,
+      high_mem: !hmCb.disabled && hmCb.checked,
+      auto_stop: document.getElementById('f-autostop').checked,
+      drive_sync: document.getElementById('f-drivesync').checked,
+      drive_model: dm,
+      packages: pkgs,
+      env: envObj,
+    };
+    if (S.mode === 'script_repo') {
+      body.script_path = document.getElementById('f-script').value.trim();
+      body.sync_dir = document.getElementById('f-sync').value.trim();
+      body.requirements_path = document.getElementById('f-req').value.trim();
+      body.dataset_path = document.getElementById('f-dataset').value.trim();
+      body.script_args = document.getElementById('f-args').value.trim();
+    } else if (S.mode === 'llm_preset') {
+      body.preset = document.getElementById('llm-preset').value;
+      body.preset_params = {
+        base_model: document.getElementById('llm-model').value.trim(),
+        dataset: document.getElementById('llm-dataset').value.trim(),
+        dataset_text_field: document.getElementById('llm-field').value.trim() || 'text',
+        lora_r: numOr(document.getElementById('llm-r').value, 16),
+        lora_alpha: numOr(document.getElementById('llm-alpha').value, 16),
+        epochs: numOr(document.getElementById('llm-epochs').value, 1),
+        max_steps: numOr(document.getElementById('llm-steps').value, 120),
+        batch_size: numOr(document.getElementById('llm-bs').value, 2),
+        grad_accum: numOr(document.getElementById('llm-ga').value, 4),
+        learning_rate: numOr(document.getElementById('llm-lr').value, 2e-4),
+        max_seq_len: numOr(document.getElementById('llm-seq').value, 2048),
+        load_in_4bit: document.getElementById('llm-4bit').checked,
+        save_merged: document.getElementById('llm-merged').checked,
+      };
+    } else if (S.mode === 'notebook') {
+      body.notebook_path = document.getElementById('f-nb').value.trim();
+      body.sync_dir = document.getElementById('f-nb-sync').value.trim();
+    } else if (S.mode === 'interactive_vm') {
+      body.session_name = document.getElementById('f-sess').value.trim();
+      body.sync_dir = document.getElementById('f-vm-sync').value.trim();
+      body.startup_cmd = document.getElementById('f-startup').value.trim();
+    }
+
+    const resp = await fetch('/api/jobs', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+    const d = await resp.json().catch(() => ({}));
+    if (!resp.ok || !d.ok) { toast(d.detail || `Launch failed (HTTP ${resp.status})`); return; }
+    toast(`Launched ${d.job.id} on ${d.job.hardware}`);
+    await loadAll(false);
+    openInspector(d.job.id);
+  } catch (err) {
+    toast(`Launch error: ${err.message || err}`);
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+// SVG Chart Helpers
+function drawLineChart(svgId, values, color, minZero = false) {
+  const svg = document.getElementById(svgId);
+  if (!values.length) {
+    svg.innerHTML = '<text x="200" y="72" text-anchor="middle" fill="#71717a" font-size="12" font-family="monospace">Waiting for metrics…</text>';
+    return;
+  }
+  const min = minZero ? 0 : Math.min(...values);
+  const max = Math.max(...values, min + 0.001);
+  const coords = values.map((v, i) => {
+    const x = values.length === 1 ? 200 : 12 + (i / (values.length - 1)) * 376;
+    const y = 114 - ((v - min) / (max - min)) * 96;
+    return [x, y];
+  });
+  const pts = coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  const [lx, ly] = coords[coords.length - 1];
+  svg.innerHTML = `
+    <line x1="12" y1="114" x2="388" y2="114" stroke="rgba(255,255,255,0.08)"/>
+    <line x1="12" y1="18" x2="388" y2="18" stroke="rgba(255,255,255,0.06)" stroke-dasharray="3 4"/>
+    ${coords.length > 1 ? `<polyline fill="none" stroke="${color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="${pts}"/>` : ''}
+    <circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="3.5" fill="${color}"/>`;
+}
+
+function drawGpuChart(svgId, samples) {
+  const svg = document.getElementById(svgId);
+  if (!samples.length) {
+    svg.innerHTML = '<text x="200" y="72" text-anchor="middle" fill="#71717a" font-size="12" font-family="monospace">Waiting for GPU telemetry…</text>';
+    return;
+  }
+  const n = samples.length;
+  const times = samples.map((s, i) => {
+    const t = s.ts ? new Date(s.ts).getTime() : NaN;
+    return Number.isFinite(t) ? t : i * 1000;
+  });
+  const tMin = times[0];
+  const tMax = times[times.length - 1];
+  const span = Math.max(1000, tMax - tMin);
+  const xAt = (i) => (n === 1 ? 372 : 30 + ((times[i] - tMin) / span) * 354);
+  const yPct = (pct) => 112 - (Math.max(0, Math.min(100, pct)) / 100) * 94;
+
+  const gpuCoords = samples.map((s, i) => [xAt(i), yPct(Number(s.gpu_util || 0))]);
+  const vramCoords = samples.map((s, i) => {
+    const tot = Number(s.vram_total_mb || 0);
+    const pct = tot > 0 ? (Number(s.vram_used_mb || 0) / tot) * 100 : 0;
+    return [xAt(i), yPct(pct)];
+  });
+
+  const gpuPts = gpuCoords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  const vramPts = vramCoords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  const [glx, gly] = gpuCoords[gpuCoords.length - 1];
+  const [vlx, vly] = vramCoords[vramCoords.length - 1];
+  const areaPts = n > 1 ? `${gpuCoords[0][0].toFixed(1)},112 ${gpuPts} ${glx.toFixed(1)},112` : '';
+  const startLbl = fmtClock(samples[0].ts);
+  const endLbl = fmtClock(samples[n - 1].ts);
+
+  svg.innerHTML = `
+    <line x1="30" y1="112" x2="386" y2="112" stroke="rgba(255,255,255,0.09)"/>
+    <line x1="30" y1="65" x2="386" y2="65" stroke="rgba(255,255,255,0.05)" stroke-dasharray="3 4"/>
+    <line x1="30" y1="18" x2="386" y2="18" stroke="rgba(255,255,255,0.06)" stroke-dasharray="3 4"/>
+    <text x="2" y="21" fill="#71717a" font-size="9" font-family="monospace">100%</text>
+    <text x="7" y="68" fill="#71717a" font-size="9" font-family="monospace">50%</text>
+    <text x="12" y="115" fill="#71717a" font-size="9" font-family="monospace">0%</text>
+    <text x="30" y="130" fill="#71717a" font-size="9" font-family="monospace">${esc(startLbl)}</text>
+    <text x="386" y="130" text-anchor="end" fill="#71717a" font-size="9" font-family="monospace">${esc(endLbl)}</text>
+    ${areaPts ? `<polygon points="${areaPts}" fill="rgba(74,222,128,0.10)"/>` : ''}
+    ${n > 1 ? `<polyline fill="none" stroke="#c084fc" stroke-width="1.8" stroke-dasharray="4 3" stroke-linecap="round" stroke-linejoin="round" points="${vramPts}"/>` : ''}
+    ${n > 1 ? `<polyline fill="none" stroke="#4ade80" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="${gpuPts}"/>` : ''}
+    <circle cx="${vlx.toFixed(1)}" cy="${vly.toFixed(1)}" r="3.2" fill="#c084fc"/>
+    <circle cx="${glx.toFixed(1)}" cy="${gly.toFixed(1)}" r="3.6" fill="#4ade80"/>`;
+}
+
+// OpenAI-Compatible API Card
+function maskApiKey(key) {
+  if (!key) return '';
+  if (key.length <= 18) return key.slice(0, 6) + '***' + key.slice(-3);
+  return key.slice(0, 14) + '***' + key.slice(-3);
+}
+
+function renderApiCard(job) {
+  const card = document.getElementById('in-api-card');
+  const dm = job?.config?.drive_model || '';
+  const hasKey = Boolean(job && job.api_key);
+  const show = Boolean(job && hasKey && (dm || job.mode === 'interactive_vm'));
+  card.style.display = show ? 'block' : 'none';
+  if (!show) return;
+  const origin = location.origin.startsWith('http://127.0.0.1') || location.origin.startsWith('http://100.')
+    ? 'https://train.frenzel.lol'
+    : location.origin;
+  document.getElementById('api-base-url').value = `${origin}/v1`;
+  document.getElementById('api-model-id').value = dm || job.name || job.id;
+  const inp = document.getElementById('api-key-val');
+  const rawKey = job.api_key || '';
+  const jobChanged = inp.dataset.jobId !== job.id;
+  inp.dataset.jobId = job.id;
+  inp.dataset.rawKey = rawKey;
+  if (jobChanged) {
+    inp.dataset.revealed = '0';
+    document.getElementById('btn-toggle-api-key').textContent = 'Show';
+  }
+  inp.value = inp.dataset.revealed === '1' ? rawKey : maskApiKey(rawKey);
+}
+
+document.getElementById('btn-toggle-api-key').onclick = () => {
+  const inp = document.getElementById('api-key-val');
+  const btn = document.getElementById('btn-toggle-api-key');
+  const reveal = inp.dataset.revealed !== '1';
+  inp.dataset.revealed = reveal ? '1' : '0';
+  inp.value = reveal ? (inp.dataset.rawKey || '') : maskApiKey(inp.dataset.rawKey || '');
+  btn.textContent = reveal ? 'Hide' : 'Show';
+};
+document.getElementById('btn-copy-api-url').onclick = () => {
+  navigator.clipboard?.writeText(document.getElementById('api-base-url').value);
+  toast('Copied API Base URL');
+};
+document.getElementById('btn-copy-api-model').onclick = () => {
+  navigator.clipboard?.writeText(document.getElementById('api-model-id').value);
+  toast('Copied Model ID');
+};
+document.getElementById('btn-copy-api-key').onclick = () => {
+  const rawKey = document.getElementById('api-key-val').dataset.rawKey || '';
+  navigator.clipboard?.writeText(rawKey);
+  toast('Copied API Key');
+};
+document.getElementById('btn-api-curl').onclick = () => {
+  const url = document.getElementById('api-base-url').value;
+  const model = document.getElementById('api-model-id').value;
+  const key = document.getElementById('api-key-val').dataset.rawKey || '';
+  const snippet = `curl ${url}/chat/completions \\\n  -H "Authorization: Bearer ${key}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${model}","messages":[{"role":"user","content":"Hello!"}],"stream":false}'`;
+  navigator.clipboard?.writeText(snippet);
+  toast('Copied curl command');
+};
+document.getElementById('btn-api-py').onclick = () => {
+  const url = document.getElementById('api-base-url').value;
+  const model = document.getElementById('api-model-id').value;
+  const key = document.getElementById('api-key-val').dataset.rawKey || '';
+  const snippet = `from openai import OpenAI\n\nclient = OpenAI(base_url="${url}", api_key="${key}")\nresp = client.chat.completions.create(\n    model="${model}",\n    messages=[{"role": "user", "content": "Hello!"}],\n)\nprint(resp.choices[0].message.content)`;
+  navigator.clipboard?.writeText(snippet);
+  toast('Copied Python OpenAI SDK snippet');
+};
+document.getElementById('btn-api-rotate').onclick = async () => {
+  if (!S.activeJobId || !confirm('Rotate API key for this VM? The previous key will stop working immediately.')) return;
+  const r = await fetch(`/api/jobs/${encodeURIComponent(S.activeJobId)}/api-key/rotate`, { method: 'POST' });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d.ok) { toast(d.detail || `Rotate failed (HTTP ${r.status})`); return; }
+  toast('API key rotated');
+  await refreshInspector(true);
+};
+
+// Diff-guarded AI Model Chat rendering
+function renderChatPanel(job, force = false) {
+  const card = document.getElementById('in-chat-card');
+  const jid = job?.id || '';
+  const dm = job?.config?.drive_model || '';
+  const msgs = S.chats[jid] || [];
+  const pending = S.chatPendingByJob[jid] || null;
+  const busy = Boolean(S.chatBusyByJob[jid]);
+  const show = Boolean(job && (dm || msgs.length > 0));
+  card.style.display = show ? 'flex' : 'none';
+  if (!show) return;
+
+  document.getElementById('chat-model-badge').textContent = dm ? `/content/models/${dm}` : '/content/models/*';
+  const canSend = job.status === 'ready' && !busy;
+  document.getElementById('btn-chat-send').disabled = !canSend;
+  document.getElementById('chat-input').disabled = job.status !== 'ready';
+  document.getElementById('btn-chat-stop').style.display = busy ? 'inline-flex' : 'none';
+
+  const metaEl = document.getElementById('chat-state-meta');
+  if (busy && S.chatMetaByJob[jid]) {
+    metaEl.textContent = S.chatMetaByJob[jid];
+  } else if (job.status !== 'ready') {
+    metaEl.textContent = TERMINAL_STATES.has(job.status) ? job.status : `${job.status}…`;
+  } else {
+    metaEl.textContent = '';
+  }
+
+  const sig = `${jid}|${msgs.length}|${msgs.length ? msgs[msgs.length - 1].content.length : 0}|${busy}|${pending ? pending.status + ':' + pending.text.length : ''}`;
+  if (!force && sig === S.chatRenderSig) return;
+  S.chatRenderSig = sig;
+
+  const box = document.getElementById('chat-msgs');
+  const nearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 60;
+
+  if (!msgs.length && !pending) {
+    box.innerHTML = '<div class="chat-empty">No messages yet.</div>';
+  } else {
+    let html = msgs.map(m => {
+      const cls = m.role === 'error' ? 'err' : m.role;
+      const meta = m.meta ? `<div class="chat-meta">${esc(m.meta)}</div>` : '';
+      return `<div class="chat-msg ${cls}">${esc(m.content)}${meta}</div>`;
+    }).join('');
+    if (pending) {
+      const body = pending.text ? esc(pending.text) : `<span style="color:var(--muted)">${esc(pending.status || 'Working…')}</span>`;
+      const pMeta = pending.elapsed ? `<div class="chat-meta">${esc(pending.status)} · ${pending.elapsed}s</div>` : '';
+      html += `<div class="chat-msg pending">${body}${pMeta}</div>`;
+    }
+    box.innerHTML = html;
+    if (nearBottom || pending) box.scrollTop = box.scrollHeight;
+  }
+}
+
+function connectLogSse(jobId, seq) {
+  if (S.sse) { S.sse.close(); S.sse = null; }
+  const logsEl = document.getElementById('in-logs');
+  const off = Number(logsEl.dataset.offset || 0);
+  const es = new EventSource(`/api/jobs/${encodeURIComponent(jobId)}/logs?offset=${off}&follow=true`);
+  S.sse = es;
+  es.onmessage = (ev) => {
+    if (seq !== S.inspSeq || S.activeJobId !== jobId) { es.close(); return; }
+    try {
+      const d = JSON.parse(ev.data);
+      if (d.offset != null) logsEl.dataset.offset = String(d.offset);
+      if (d.chunk) {
+        const atBottom = (logsEl.scrollHeight - logsEl.scrollTop - logsEl.clientHeight) < 48;
+        logsEl.textContent += d.chunk;
+        if (atBottom) logsEl.scrollTop = logsEl.scrollHeight;
+      }
+      const now = Date.now();
+      if (now - S.lastSseRefresh > 2000) {
+        S.lastSseRefresh = now;
+        refreshInspector(true);
+      }
+    } catch {}
+  };
+  es.addEventListener('done', () => {
+    if (S.sse === es) { es.close(); S.sse = null; }
+    if (seq === S.inspSeq && S.activeJobId === jobId) {
+      refreshInspector(true);
+      loadAll(false);
+    }
+  });
+  es.onerror = () => {
+    if (S.sse === es) { es.close(); S.sse = null; }
+    if (seq === S.inspSeq && S.activeJobId === jobId && S.activeJobObj && !TERMINAL_STATES.has(S.activeJobObj.status)) {
+      setTimeout(() => {
+        if (seq === S.inspSeq && S.activeJobId === jobId && !S.sse) connectLogSse(jobId, seq);
+      }, 3000);
+    }
+  };
+}
+
+async function openInspector(jobId) {
+  const seq = ++S.inspSeq;
+  S.activeJobId = jobId;
+  S.chatRenderSig = '';
+  document.getElementById('nv-cur').textContent = jobId.slice(-6);
+  switchView('inspector');
+  document.getElementById('insp-empty').style.display = 'none';
+  document.getElementById('insp-wrap').style.display = 'block';
+  if (S.sse) { S.sse.close(); S.sse = null; }
+  if (S.inspTimer) { clearInterval(S.inspTimer); S.inspTimer = null; }
+
+  await refreshInspector(false);
+  if (seq !== S.inspSeq) return;
+
+  if (S.activeJobObj && !TERMINAL_STATES.has(S.activeJobObj.status)) {
+    connectLogSse(jobId, seq);
+    S.inspTimer = setInterval(() => {
+      if (seq !== S.inspSeq || S.activeJobId !== jobId) return;
+      if (S.activeJobObj && TERMINAL_STATES.has(S.activeJobObj.status)) {
+        clearInterval(S.inspTimer);
+        S.inspTimer = null;
+        return;
+      }
+      if (document.getElementById('view-inspector').classList.contains('active')) {
+        refreshInspector(true);
+      }
+    }, 5000);
+  }
+}
+
+async function refreshInspector(metaOnly = false) {
+  const jobId = S.activeJobId;
+  if (!jobId) return;
+  const q = metaOnly ? '?include_logs=0' : '?include_logs=1';
+  const resp = await fetch(`/api/jobs/${encodeURIComponent(jobId)}${q}`, { cache: 'no-store' });
+  if (!resp.ok || S.activeJobId !== jobId) return;
+  const d = await resp.json();
+  if (S.activeJobId !== jobId) return;
+
+  const j = d.job;
+  S.activeJobObj = j;
+  document.getElementById('in-name').textContent = j.name;
+  document.getElementById('in-id').textContent = j.id;
+  const stEl = document.getElementById('in-status');
+  stEl.textContent = j.status; stEl.className = 'pill ' + j.status;
+  document.getElementById('in-meta').textContent = `${j.mode} · Hardware: ${j.gpu_detected || j.hardware} · Session: ${j.session_name} · Auto-stop: ${j.auto_stop ? 'ON' : 'OFF'}` + (j.error ? ` · Error: ${j.error}` : '');
+
+  const urlBtn = document.getElementById('in-colab-url');
+  if (j.colab_url) { urlBtn.href = j.colab_url; urlBtn.style.display = 'inline-flex'; } else { urlBtn.style.display = 'none'; }
+
+  const isTerminal = TERMINAL_STATES.has(j.status);
+  const canExec = ACTIVE_EXEC_STATES.has(j.status);
+  document.getElementById('in-stop-btn').disabled = isTerminal;
+  document.getElementById('in-interrupt-btn').style.display = canExec ? 'inline-flex' : 'none';
+  document.getElementById('btn-sample-gpu').disabled = !canExec;
+  document.getElementById('in-exec-code').disabled = !canExec || S.execBusy;
+  document.getElementById('in-exec-btn').disabled = !canExec || S.execBusy;
+
+  if (isTerminal && S.inspTimer) {
+    clearInterval(S.inspTimer);
+    S.inspTimer = null;
+  }
+
+  if (!metaOnly) {
+    const logsEl = document.getElementById('in-logs');
+    logsEl.textContent = d.logs || '';
+    logsEl.dataset.offset = String(d.log_offset || 0);
+    logsEl.scrollTop = logsEl.scrollHeight;
+  }
+
+  // Hydrate persisted chat history when not mid-stream
+  if (Array.isArray(d.chat) && !S.chatBusyByJob[jobId]) {
+    S.chats[jobId] = d.chat;
+  }
+
+  const metrics = d.metrics || [];
+  const losses = metrics.filter(m => m.loss != null).map(m => Number(m.loss));
+  const gpuSamples = metrics.filter(m => m.gpu_util != null);
+  document.getElementById('ch-loss-val').textContent = losses.length ? `Latest: ${losses[losses.length - 1].toFixed(4)}` : '—';
+  const lastGpu = gpuSamples.length ? gpuSamples[gpuSamples.length - 1] : null;
+  if (lastGpu) {
+    const vramUsed = Math.round(lastGpu.vram_used_mb || 0);
+    const vramTot = Math.round(lastGpu.vram_total_mb || 0);
+    const vramPct = vramTot ? Math.round((vramUsed / vramTot) * 100) : 0;
+    const tempPart = lastGpu.gpu_temp_c != null ? ` · ${Math.round(lastGpu.gpu_temp_c)}°C` : '';
+    const agePart = lastGpu.ts ? ` · ${relTime(lastGpu.ts)}` : '';
+    document.getElementById('ch-gpu-val').textContent = `GPU ${Math.round(lastGpu.gpu_util)}% · ${vramUsed}/${vramTot} MB (${vramPct}%)${tempPart}${agePart}`;
+  } else {
+    document.getElementById('ch-gpu-val').textContent = '—';
+  }
+  drawLineChart('svg-loss', losses, '#60a5fa', false);
+  drawGpuChart('svg-gpu', gpuSamples);
+  renderApiCard(j);
+  renderChatPanel(j);
+
+  document.getElementById('in-drive-path').textContent = j.drive_path || (j.drive_sync ? 'Drive sync armed' : 'Local only');
+  const arts = d.artifacts || [];
+  document.getElementById('in-artifacts').innerHTML = arts.length ? arts.map(a => `
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid rgba(255,255,255,0.06)">
+      <span class="mono" style="font-size:12px">${esc(a.path)}</span>
+      <a class="btn" style="padding:3px 8px;font-size:11px" href="/api/jobs/${encodeURIComponent(j.id)}/artifacts/${encPath(a.path)}">${fmtBytes(a.size_bytes)} ↓</a>
+    </div>`).join('') : 'No artifacts.';
+}
+
+document.getElementById('btn-sample-gpu').onclick = async () => {
+  if (!S.activeJobId) return;
+  const btn = document.getElementById('btn-sample-gpu');
+  btn.disabled = true;
+  try {
+    const r = await fetch(`/api/jobs/${encodeURIComponent(S.activeJobId)}/gpu`, { method: 'POST' });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) toast(d.error || d.detail || `GPU probe failed (HTTP ${r.status})`);
+    await refreshInspector(true);
+  } catch (err) {
+    toast(`GPU probe error: ${err.message || err}`);
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+document.getElementById('in-interrupt-btn').onclick = async () => {
+  if (!S.activeJobId) return;
+  const r = await fetch(`/api/jobs/${encodeURIComponent(S.activeJobId)}/interrupt`, { method: 'POST' });
+  const d = await r.json().catch(() => ({}));
+  toast(r.ok && d.ok ? 'Kernel interrupt sent' : (d.detail || 'Interrupt failed'));
+};
+
+document.getElementById('in-stop-btn').onclick = async () => {
+  if (!S.activeJobId || !confirm(`Stop job ${S.activeJobId} and release its Colab VM?`)) return;
+  const btn = document.getElementById('in-stop-btn');
+  btn.disabled = true;
+  try {
+    const r = await fetch(`/api/jobs/${encodeURIComponent(S.activeJobId)}/stop`, { method: 'POST' });
+    const d = await r.json().catch(() => ({}));
+    toast(r.ok ? 'Stop signal sent — VM released' : (d.detail || `Stop failed (HTTP ${r.status})`));
+    await refreshInspector(true);
+    await loadAll(true);
+  } finally {
+    btn.disabled = S.activeJobObj ? TERMINAL_STATES.has(S.activeJobObj.status) : false;
+  }
+};
+
+// Remote Exec (!shell or Python)
+async function runExecCommand() {
+  const jobId = S.activeJobId;
+  if (!jobId || S.execBusy) return;
+  const inp = document.getElementById('in-exec-code');
+  const btn = document.getElementById('in-exec-btn');
+  const code = inp.value.trim();
+  if (!code) return;
+
+  S.execBusy = true;
+  inp.disabled = true;
+  btn.disabled = true;
+  btn.textContent = 'Running…';
+
+  try {
+    const resp = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/exec`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, mode: 'auto' }),
+    });
+    const d = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      toast(d.detail || d.error || `Exec failed (HTTP ${resp.status})`);
+      return;
+    }
+    inp.value = '';
+    if (!S.sse) {
+      const logsEl = document.getElementById('in-logs');
+      const prefix = d.mode === 'shell' ? '$' : '>>>';
+      logsEl.textContent += `\n${prefix} ${code}\n${d.stdout || ''}${d.stderr || ''}`;
+      logsEl.scrollTop = logsEl.scrollHeight;
+    }
+    if (!d.ok) {
+      toast(`Exited with code ${d.exit_code}`);
+    }
+  } catch (err) {
+    toast(`Exec error: ${err.message || err}`);
+  } finally {
+    S.execBusy = false;
+    btn.textContent = 'Exec';
+    const canExec = S.activeJobObj && ACTIVE_EXEC_STATES.has(S.activeJobObj.status);
+    inp.disabled = !canExec;
+    btn.disabled = !canExec;
+    if (canExec) inp.focus();
+  }
+}
+document.getElementById('in-exec-btn').onclick = runExecCommand;
+document.getElementById('in-exec-code').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); runExecCommand(); }
+});
+
+document.getElementById('btn-copy-logs').onclick = () => {
+  navigator.clipboard?.writeText(document.getElementById('in-logs').textContent);
+  toast('Copied logs');
+};
+
+// Streaming AI Model Chat
+async function sendChatMessage() {
+  const jobId = S.activeJobId;
+  if (!jobId || S.chatBusyByJob[jobId]) return;
+  const inp = document.getElementById('chat-input');
+  const text = inp.value.trim();
+  if (!text) return;
+
+  const history = (S.chats[jobId] = S.chats[jobId] || []);
+  const apiMsgs = history
+    .filter(m => m.role === 'user' || m.role === 'assistant')
+    .map(m => ({ role: m.role, content: m.content }));
+  apiMsgs.push({ role: 'user', content: text });
+
+  // Optimistically display user message
+  history.push({ role: 'user', content: text, _optimistic: true });
+  inp.value = '';
+  inp.style.height = 'auto';
+
+  const tStart = Date.now();
+  S.chatBusyByJob[jobId] = true;
+  S.chatPendingByJob[jobId] = { status: 'Connecting to Colab GPU…', text: '', elapsed: 0 };
+  S.chatMetaByJob[jobId] = 'Connecting to Colab GPU…';
+  if (S.activeJobObj && S.activeJobObj.id === jobId) renderChatPanel(S.activeJobObj, true);
+
+  const elapsedTimer = setInterval(() => {
+    const p = S.chatPendingByJob[jobId];
+    if (!p) return;
+    p.elapsed = Math.floor((Date.now() - tStart) / 1000);
+    if (S.activeJobObj && S.activeJobObj.id === jobId) renderChatPanel(S.activeJobObj, true);
+  }, 1000);
+
+  let succeeded = false;
+  try {
+    const resp = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/chat/stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messages: apiMsgs,
+        max_new_tokens: Number(document.getElementById('chat-maxtok').value || 512),
+        enable_thinking: document.getElementById('chat-think').checked,
+      }),
+    });
+    if (!resp.ok || !resp.body) {
+      const d = await resp.json().catch(() => ({}));
+      throw new Error(d.detail || d.error || `Chat failed (HTTP ${resp.status})`);
+    }
+
+    const reader = resp.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf('\n\n')) !== -1) {
+        const block = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        for (const line of block.split('\n')) {
+          if (!line.startsWith('data: ')) continue;
+          let ev;
+          try { ev = JSON.parse(line.slice(6)); } catch { continue; }
+          if (ev.type === 'status') {
+            S.chatPendingByJob[jobId].status = ev.text || 'Working…';
+            S.chatMetaByJob[jobId] = ev.text || 'Working…';
+            if (S.activeJobObj && S.activeJobObj.id === jobId) renderChatPanel(S.activeJobObj, true);
+          } else if (ev.type === 'delta') {
+            S.chatPendingByJob[jobId].text += ev.text || '';
+            S.chatPendingByJob[jobId].status = 'Generating…';
+            S.chatMetaByJob[jobId] = 'Generating…';
+            if (S.activeJobObj && S.activeJobObj.id === jobId) renderChatPanel(S.activeJobObj, true);
+          } else if (ev.type === 'done') {
+            succeeded = true;
+            delete history[history.length - 1]._optimistic;
+            history.push({ role: 'assistant', content: ev.reply || S.chatPendingByJob[jobId].text || '(empty response)', meta: ev.meta || '' });
+            S.chatMetaByJob[jobId] = '';
+          } else if (ev.type === 'error') {
+            throw new Error(ev.error || 'Chat generation failed');
+          }
+        }
+      }
+    }
+    if (!succeeded) {
+      throw new Error('Chat stream ended before completion');
+    }
+  } catch (err) {
+    // Remove dangling optimistic user turn so future turns never violate user/assistant alternation
+    if (history.length && history[history.length - 1]._optimistic) history.pop();
+    history.push({ role: 'error', content: err.message || String(err) });
+    S.chatMetaByJob[jobId] = 'Error';
+  } finally {
+    clearInterval(elapsedTimer);
+    S.chatBusyByJob[jobId] = false;
+    delete S.chatPendingByJob[jobId];
+    if (S.activeJobId === jobId) {
+      await refreshInspector(true);
+      if (S.activeJobObj) renderChatPanel(S.activeJobObj, true);
+    }
+  }
+}
+
+document.getElementById('btn-chat-send').onclick = sendChatMessage;
+document.getElementById('btn-chat-stop').onclick = async () => {
+  if (!S.activeJobId) return;
+  await fetch(`/api/jobs/${encodeURIComponent(S.activeJobId)}/interrupt`, { method: 'POST' });
+  toast('Interrupt sent to Colab kernel');
+};
+document.getElementById('chat-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChatMessage(); }
+});
+document.getElementById('chat-input').addEventListener('input', (e) => {
+  e.target.style.height = 'auto';
+  e.target.style.height = Math.min(140, e.target.scrollHeight) + 'px';
+});
+document.getElementById('btn-chat-clear').onclick = async () => {
+  if (!S.activeJobId) return;
+  await fetch(`/api/jobs/${encodeURIComponent(S.activeJobId)}/chat`, { method: 'DELETE' });
+  S.chats[S.activeJobId] = [];
+  S.chatRenderSig = '';
+  if (S.activeJobObj) renderChatPanel(S.activeJobObj, true);
+};
+
+async function stopExternalSession(ref) {
+  if (!confirm(`Stop Colab session "${ref}"?`)) return;
+  try {
+    const r = await fetch(`/api/sessions/${encodeURIComponent(ref)}/stop`, { method: 'POST' });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) {
+      toast(d.detail || d.output || `Stop failed (HTTP ${r.status})`);
+      return;
+    }
+    toast(d.output || `Stopped ${ref}`);
+    await loadAll(true);
+    if (S.activeJobId) await refreshInspector(true);
+  } catch (err) {
+    toast(`Stop error: ${err.message || err}`);
+  }
+}
+
+// AI Models Library (My Drive/AI-Models)
+async function loadAiModels(force = false) {
+  try {
+    const r = await fetch('/api/ai-models' + (force ? '?force=1' : ''), { cache: 'no-store' });
+    if (!r.ok) return;
+    const d = await r.json();
+    const models = d.models || [];
+    const pulls = d.pulls || [];
+    document.getElementById('nv-aimodels').textContent = `${models.length}`;
+    populateDriveModelSelect(models);
+
+    const pullsEl = document.getElementById('hf-pulls-live');
+    pullsEl.innerHTML = pulls.slice(0, 5).map(p => {
+      const pct = p.bytes_total ? Math.min(100, Math.round((p.bytes_done / p.bytes_total) * 100)) : 0;
+      const gbD = ((p.bytes_done || 0) / (1024**3)).toFixed(2);
+      const gbT = ((p.bytes_total || 0) / (1024**3)).toFixed(2);
+      return `<div style="padding:9px 12px;margin-top:6px;background:#08090e;border:1px solid var(--border);border-radius:8px;font-size:12px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+          <div><strong class="mono">${esc(p.repo_id)}</strong> → <span class="mono" style="color:var(--blue)">AI-Models/${esc(p.name)}</span></div>
+          <span class="pill ${esc(p.status)}">${esc(p.status)}</span>
+        </div>
+        <div style="font-size:11px;color:var(--dim);margin-top:4px">${esc(p.current_file)} (${gbD}/${gbT} GB · ${pct}%) ${p.error ? '· ' + esc(p.error) : ''}</div>
+        ${p.status === 'running' ? `<div class="prog-track"><div class="prog-fill" style="width:${pct}%"></div></div>` : ''}
+      </div>`;
+    }).join('');
+
+    const hasRunningPull = pulls.some(p => p.status === 'running');
+    if (hasRunningPull && !S.pullTimer) {
+      S.pullTimer = setInterval(() => loadAiModels(false), 2500);
+    } else if (!hasRunningPull && S.pullTimer) {
+      clearInterval(S.pullTimer);
+      S.pullTimer = null;
+      loadAll(false);
+    }
+
+    const grid = document.getElementById('aimodels-grid');
+    if (!models.length) {
+      grid.innerHTML = '<div style="color:var(--dim);font-size:13px">No models in My Drive/AI-Models yet — pull a model above or drop folders into Google Drive.</div>';
+      return;
+    }
+    grid.innerHTML = models.map(m => {
+      const szPill = m.size_gb != null ? `${m.size_gb} GB` : 'Drive';
+      const filesTxt = m.files_count ? `${m.files_count} files · ` : '';
+      return `<div class="preset-card" style="cursor:default">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <strong class="mono" style="font-size:13.5px;word-break:break-all">${esc(m.name)}</strong>
+          <span class="pill ok">${esc(szPill)}</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--muted)">
+          ${filesTxt}${(m.formats||[]).map(f => `<span class="pill" style="font-size:10px">${esc(f)}</span>`).join(' ')}
+        </div>
+        <div class="mono" style="font-size:11px;color:var(--dim)">Colab mount: ${esc(m.colab_path)}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+          <button class="btn primary" type="button" data-load-model="${esc(m.name)}" style="padding:5px 10px;font-size:12px">Load &amp; Use in Colab</button>
+          <button class="btn" type="button" data-ft-model="${esc(m.name)}" style="padding:5px 10px;font-size:12px">Fine-Tune (LoRA)</button>
+        </div>
+      </div>`;
+    }).join('');
+  } catch (err) {
+    toast(`AI Models error: ${err.message || err}`);
+  }
+}
+
+async function loadModelInColab(modelName, btn) {
+  const hw = document.getElementById('ai-load-hw').value || 'A100';
+  if (btn) btn.disabled = true;
+  toast(`Launching Colab ${hw} and pulling ${modelName} from Google Drive…`);
+  try {
+    const resp = await fetch(`/api/ai-models/${encodeURIComponent(modelName)}/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hardware: hw }),
+    });
+    const d = await resp.json().catch(() => ({}));
+    if (!resp.ok || !d.ok) { toast(d.detail || `Load failed (HTTP ${resp.status})`); return; }
+    await loadAll(false);
+    openInspector(d.job.id);
+  } catch (err) {
+    toast(`Load error: ${err.message || err}`);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function finetuneDriveModel(modelName) {
+  setMode('llm_preset');
+  selectHw('A100');
+  const dmSel = document.getElementById('f-drive-model');
+  if (!Array.from(dmSel.options).some(o => o.value === modelName)) {
+    const opt = document.createElement('option');
+    opt.value = modelName; opt.textContent = modelName;
+    dmSel.appendChild(opt);
+  }
+  dmSel.value = modelName;
+  document.getElementById('llm-model').value = `/content/models/${modelName}`;
+  document.getElementById('f-name').value = `lora-${modelName}`;
+  switchView('launch');
+  updateCliPreview();
+}
+
+async function triggerHfPull() {
+  const btn = document.getElementById('btn-hf-pull');
+  const repo = document.getElementById('hf-pull-repo').value.trim();
+  if (!repo) { toast('Enter a HuggingFace repo ID (e.g. Qwen/Qwen3.8-27B-FP8)'); return; }
+  btn.disabled = true;
+  try {
+    const resp = await fetch('/api/ai-models/pull', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        repo_id: repo,
+        target_name: document.getElementById('hf-pull-name').value.trim(),
+        hf_token: document.getElementById('hf-pull-tok').value.trim(),
+      }),
+    });
+    const d = await resp.json().catch(() => ({}));
+    if (!resp.ok || !d.ok) { toast(d.detail || `Pull failed (HTTP ${resp.status})`); return; }
+    toast(`Streaming ${repo} → My Drive/AI-Models/${d.task.name}`);
+    document.getElementById('hf-pull-repo').value = '';
+    document.getElementById('hf-pull-name').value = '';
+    loadAiModels(false);
+  } catch (err) {
+    toast(`Pull error: ${err.message || err}`);
+  } finally {
+    btn.disabled = false;
+  }
+}
+document.getElementById('btn-hf-pull').onclick = triggerHfPull;
+document.getElementById('hf-pull-repo').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); triggerHfPull(); } });
+document.getElementById('btn-aimodels-refresh').onclick = () => loadAiModels(true);
+
+// Drive Models Explorer
+async function loadDrive(path = '') {
+  const tbody = document.getElementById('drive-tbody');
+  try {
+    const r = await fetch(`/api/browse?root=gdrive&path=${encodeURIComponent(path)}`);
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      tbody.innerHTML = `<tr><td colspan="4" style="color:var(--red)">${esc(d.detail || `Failed to load Drive archive (HTTP ${r.status})`)}</td></tr>`;
+      return;
+    }
+    const d = await r.json();
+    S.drivePath = d.path; S.driveParent = d.parent || '';
+    document.getElementById('drive-cur-path').textContent = d.path ? `${d.base}/${d.path}` : d.base;
+    document.getElementById('btn-drive-up').disabled = !d.path;
+    const rows = d.entries.map(e => `<tr>
+      <td class="mono">${e.is_dir ? `<a href="#" data-drive-dir="${esc(e.rel_path)}" style="color:var(--blue);text-decoration:none">📁 ${esc(e.name)}</a>` : esc(e.name)}</td>
+      <td class="mono" style="color:var(--dim)">${e.is_dir ? 'folder' : 'file'}</td>
+      <td class="mono">${e.is_dir ? '—' : fmtBytes(e.size_bytes)}</td>
+      <td>${e.is_dir ? '' : `<a class="btn" style="padding:3px 9px;font-size:11px" href="/api/gdrive/download/${encPath(e.rel_path)}">Download ↓</a>`}</td>
+    </tr>`);
+    if (d.truncated) rows.push('<tr><td colspan="4" style="color:var(--dim)">Showing first 120 items.</td></tr>');
+    tbody.innerHTML = rows.length ? rows.join('') : '<tr><td colspan="4" style="color:var(--dim)">Directory is empty — synced checkpoints appear here automatically.</td></tr>';
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="4" style="color:var(--red)">${esc(err.message || String(err))}</td></tr>`;
+  }
+}
+document.getElementById('btn-drive-up').onclick = () => loadDrive(S.driveParent);
+
+// File Browser Modal
+async function openBrowser(root, targetInput, dirOnly = false, path = '') {
+  browseCtx = { root, targetInput, dirOnly, curPath: path, parent: '', absBase: '' };
+  document.getElementById('browse-overlay').classList.add('open');
+  document.getElementById('br-use-dir').style.display = dirOnly ? 'inline-flex' : 'none';
+  await refreshBrowser(path);
+}
+async function refreshBrowser(path = '') {
+  const list = document.getElementById('br-list');
+  try {
+    const r = await fetch(`/api/browse?root=${browseCtx.root}&path=${encodeURIComponent(path)}`);
+    if (!r.ok) { list.innerHTML = `<div style="padding:20px;color:var(--red);text-align:center">Browse failed (HTTP ${r.status})</div>`; return; }
+    const d = await r.json();
+    browseCtx.curPath = d.path; browseCtx.parent = d.parent || ''; browseCtx.absBase = d.base;
+    document.getElementById('br-title').textContent = browseCtx.root === 'gdrive' ? 'Google Drive Models' : 'Daybreak Workspace';
+    document.getElementById('br-path').textContent = d.path ? `${d.base}/${d.path}` : d.base;
+    document.getElementById('br-up').disabled = !d.path;
+    list.innerHTML = d.entries.map(e => `
+      <div class="pal-item" ${e.is_dir ? `data-br-dir="${esc(e.rel_path)}"` : `data-br-file="${esc(e.abs_path)}"`}>
+        <span class="mono">${e.is_dir ? '📁 ' : '📄 '}${esc(e.name)}</span>
+        <span class="mono" style="font-size:11px;color:var(--dim)">${e.is_dir ? 'open →' : fmtBytes(e.size_bytes)}</span>
+      </div>`).join('') || '<div style="padding:20px;color:var(--dim);text-align:center">Empty directory</div>';
+  } catch (err) {
+    list.innerHTML = `<div style="padding:20px;color:var(--red);text-align:center">${esc(err.message || String(err))}</div>`;
+  }
+}
+function pickFile(absPath) {
+  document.getElementById(browseCtx.targetInput).value = absPath;
+  document.getElementById('browse-overlay').classList.remove('open');
+  updateCliPreview();
+}
+document.getElementById('br-up').onclick = () => refreshBrowser(browseCtx.parent);
+document.getElementById('br-use-dir').onclick = () => {
+  const p = browseCtx.curPath ? `${browseCtx.absBase}/${browseCtx.curPath}` : browseCtx.absBase;
+  pickFile(p);
+};
+document.getElementById('br-close').onclick = () => document.getElementById('browse-overlay').classList.remove('open');
+document.getElementById('browse-overlay').addEventListener('click', (e) => {
+  if (e.target === document.getElementById('browse-overlay')) e.target.classList.remove('open');
+});
+
+// Delegated click handlers (eliminates inline JS quote/backslash escaping bugs)
+document.addEventListener('click', (e) => {
+  const hwBtn = e.target.closest('[data-hw]');
+  if (hwBtn) { selectHw(hwBtn.dataset.hw); return; }
+
+  const preCard = e.target.closest('[data-preset-id]');
+  if (preCard) { applyPreset(preCard.dataset.presetId); return; }
+
+  const stopSess = e.target.closest('[data-stop-session]');
+  if (stopSess) { e.stopPropagation(); stopExternalSession(stopSess.dataset.stopSession); return; }
+
+  const openJob = e.target.closest('[data-open-job]');
+  if (openJob) { openInspector(openJob.dataset.openJob); return; }
+
+  const loadMod = e.target.closest('[data-load-model]');
+  if (loadMod) { loadModelInColab(loadMod.dataset.loadModel, loadMod); return; }
+
+  const ftMod = e.target.closest('[data-ft-model]');
+  if (ftMod) { finetuneDriveModel(ftMod.dataset.ftModel); return; }
+
+  const brBtn = e.target.closest('[data-browse-root]');
+  if (brBtn) { openBrowser(brBtn.dataset.browseRoot, brBtn.dataset.browseTarget, brBtn.dataset.browseDir === '1'); return; }
+
+  const driveDir = e.target.closest('[data-drive-dir]');
+  if (driveDir) { e.preventDefault(); loadDrive(driveDir.dataset.driveDir); return; }
+
+  const brDir = e.target.closest('[data-br-dir]');
+  if (brDir) { refreshBrowser(brDir.dataset.brDir); return; }
+
+  const brFile = e.target.closest('[data-br-file]');
+  if (brFile) { pickFile(brFile.dataset.brFile); return; }
+});
+
+// Command Palette
+const palOv = document.getElementById('cmd-overlay');
+const palIn = document.getElementById('pal-in');
+const palList = document.getElementById('pal-list');
+let palItems = [], palIdx = 0;
+function renderPal() {
+  const q = (palIn.value || '').trim().toLowerCase();
+  const list = [
+    ...S.jobs.slice(0, 8).map(j => ({ g: 'Runs', t: `${j.name} (${j.status})`, s: j.gpu_detected || j.hardware, run: () => openInspector(j.id) })),
+    ...(S.overview?.ai_models || []).map(m => ({ g: 'AI Models (Drive)', t: `Load ${m.name}`, s: m.size_gb != null ? `${m.size_gb} GB` : 'Drive', run: () => { switchView('aimodels'); } })),
+    ...(S.overview?.presets || []).map(p => ({ g: 'Launch Preset', t: p.name, s: p.default_hardware, run: () => applyPreset(p.id) })),
+    { g: 'Navigate', t: 'Overview & Compute Budget', s: 'view', run: () => switchView('overview') },
+    { g: 'Navigate', t: 'New Training Job', s: 'view', run: () => switchView('launch') },
+    { g: 'Navigate', t: 'AI Models Library (My Drive/AI-Models)', s: 'view', run: () => switchView('aimodels') },
+    { g: 'Navigate', t: 'Run Inspector', s: 'view', run: () => switchView('inspector') },
+    { g: 'Navigate', t: 'Trained Outputs (/srv/gdrive/models)', s: 'view', run: () => switchView('models') },
+    { g: 'Navigate', t: 'Live Colab VMs', s: 'view', run: () => switchView('sessions') },
+    { g: 'Links', t: 'Open soc.frenzel.lol', s: 'SOC Command Center', run: () => window.open('https://soc.frenzel.lol/', '_blank', 'noopener') },
+    { g: 'Links', t: 'Open Code Server IDE', s: 'code.frenzel.lol', run: () => window.open('https://code.frenzel.lol/', '_blank', 'noopener') },
+  ].filter(x => !q || `${x.t} ${x.s} ${x.g}`.toLowerCase().includes(q));
+  palItems = list; palIdx = 0;
+  palList.innerHTML = '';
+  if (!list.length) {
+    palList.innerHTML = '<div style="padding:18px;text-align:center;color:var(--dim);font-size:13px">No matching commands</div>';
+    return;
+  }
+  let lg = '';
+  list.forEach((it, i) => {
+    if (it.g !== lg) { const h = document.createElement('div'); h.className = 'pal-group'; h.textContent = it.g; palList.appendChild(h); lg = it.g; }
+    const d = document.createElement('div');
+    d.className = 'pal-item' + (i === 0 ? ' sel' : '');
+    d.innerHTML = `<span>${esc(it.t)}</span><span class="mono" style="font-size:11px;color:var(--dim)">${esc(it.s)}</span>`;
+    d.onmouseenter = () => { palIdx = i; palList.querySelectorAll('.pal-item').forEach((n, j) => n.classList.toggle('sel', j === i)); };
+    d.onclick = () => { palOv.classList.remove('open'); it.run(); };
+    palList.appendChild(d);
+  });
+}
+function openPal() { palOv.classList.add('open'); palIn.value = ''; renderPal(); palIn.focus(); }
+document.getElementById('open-cmd').onclick = openPal;
+palIn.addEventListener('input', renderPal);
+palIn.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    if (palItems.length) {
+      palIdx = (palIdx + 1) % palItems.length;
+      const nodes = palList.querySelectorAll('.pal-item');
+      nodes.forEach((n, j) => n.classList.toggle('sel', j === palIdx));
+      nodes[palIdx]?.scrollIntoView({ block: 'nearest' });
+    }
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (palItems.length) {
+      palIdx = (palIdx - 1 + palItems.length) % palItems.length;
+      const nodes = palList.querySelectorAll('.pal-item');
+      nodes.forEach((n, j) => n.classList.toggle('sel', j === palIdx));
+      nodes[palIdx]?.scrollIntoView({ block: 'nearest' });
+    }
+  } else if (e.key === 'Enter' && palItems[palIdx]) {
+    e.preventDefault(); palOv.classList.remove('open'); palItems[palIdx].run();
+  }
+});
+palOv.addEventListener('click', (e) => { if (e.target === palOv) palOv.classList.remove('open'); });
+window.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPal(); }
+  else if (e.key === 'Escape') { palOv.classList.remove('open'); document.getElementById('browse-overlay').classList.remove('open'); }
+});
+
+async function loadAll(force = false) {
+  try {
+    const [ovR, jR] = await Promise.all([
+      fetch('/api/overview' + (force ? '?force=1' : ''), { cache: 'no-store' }),
+      fetch('/api/jobs?limit=50', { cache: 'no-store' }),
+    ]);
+    if (!ovR.ok || !jR.ok) {
+      document.getElementById('sync-meta').textContent = `Sync error (HTTP ${!ovR.ok ? ovR.status : jR.status})`;
+      return;
+    }
+    S.overview = await ovR.json();
+    S.jobs = (await jR.json()).jobs || [];
+    renderOverview();
+    updateCliPreview();
+  } catch (err) {
+    document.getElementById('sync-meta').textContent = `Sync error: ${err.message || err}`;
+  }
+}
+
+document.getElementById('btn-refresh').onclick = () => loadAll(true);
+document.getElementById('btn-sync-sess').onclick = () => loadAll(true);
+
+function applyRouteFromHash() {
+  const h = (location.hash || '').replace(/^#/, '');
+  if (h.startsWith('inspector/')) {
+    const jid = decodeURIComponent(h.slice(10));
+    if (jid && jid !== S.activeJobId) openInspector(jid);
+    else if (jid) switchView('inspector', false);
+  } else if (TITLES[h]) {
+    switchView(h, false);
+  }
+}
+window.addEventListener('hashchange', applyRouteFromHash);
+
+(async () => {
+  await loadAll(false);
+  applyRouteFromHash();
+})();
+setInterval(() => loadAll(false), 18000);
+setInterval(async () => {
+  if (!document.getElementById('view-overview').classList.contains('active')) return;
+  const hasActive = S.jobs.some(j => !TERMINAL_STATES.has(j.status));
+  if (!hasActive) return;
+  try {
+    const r = await fetch('/api/jobs?limit=50', { cache: 'no-store' });
+    if (r.ok) {
+      S.jobs = (await r.json()).jobs || [];
+      renderOverview();
+    }
+  } catch {}
+}, 6000);
+</script>
+</body>
+</html>

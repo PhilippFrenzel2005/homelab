@@ -1,0 +1,28 @@
+title: AD CS Certificate Authority Backup or Certipy Service Install
+id: 9b2f4c10-4111-4a22-9c33-000000000105
+status: experimental
+description: Detects suspicious Windows service installations associated with Certipy CA private key backup or Impacket/SMB remote execution services on domain controllers.
+level: critical
+tags:
+  - attack.credential_access
+  - attack.persistence
+  - attack.t1649
+  - attack.t1543.003
+logsource:
+  product: windows
+  service: system
+detection:
+  selection_svc_install:
+    EventID: 7045
+  selection_suspicious_path:
+    ImagePath|contains:
+      - "certutil"
+      - "certipy"
+      - "cmd.exe /Q /c"
+      - "\\ADMIN$\\"
+      - "backupkey"
+  filter_legit_ca:
+    ServiceName: "CertSvc"
+  condition: selection_svc_install and selection_suspicious_path and not filter_legit_ca
+falsepositives:
+  - Authorized PKI administrator disaster-recovery scripts

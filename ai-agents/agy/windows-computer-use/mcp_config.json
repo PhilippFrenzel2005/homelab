@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "windows-computer-use": {
+      "url": "http://127.0.0.1:8800/windows/mcp",
+      "headers": {
+        "Authorization": "Bearer <MCP_BEARER_TOKEN>"
+      },
+      "tools": {
+        "desktop_screenshot": { "eager": true },
+        "desktop_click": { "eager": true },
+        "desktop_type": { "eager": true },
+        "desktop_hotkey": { "eager": true },
+        "desktop_list_windows": { "eager": true },
+        "desktop_focus_window": { "eager": true },
+        "desktop_launch_project_chrome": { "eager": true }
+      }
+    }
+  }
+}

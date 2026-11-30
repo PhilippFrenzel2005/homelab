@@ -1,0 +1,21 @@
+﻿{
+    "mcpServers":  {
+                       "homelab-ssh":  {
+                                           "tools":  {
+                                                         "ssh_sync":  {
+                                                                          "eager":  true
+                                                                      },
+                                                         "ssh_host_overview":  {
+                                                                                   "eager":  true
+                                                                               },
+                                                         "ssh_exec":  {
+                                                                          "eager":  true
+                                                                      }
+                                                     },
+                                           "url":  "http://127.0.0.1:8800/ssh/mcp",
+                                           "headers":  {
+                                                           "Authorization":  "Bearer <MCP_BEARER_TOKEN>"
+                                                       }
+                                       }
+                   }
+}

@@ -1,0 +1,14 @@
+[Unit]
+Description=Homelab SOC Automated Tiering to 20TB Google Drive Lakehouse
+Wants=network-online.target
+After=network-online.target rclone-gdrive-soc.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/root/homelab-soc
+ExecStart=/root/homelab-soc/infra/gdrive/tier-to-gdrive.sh
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

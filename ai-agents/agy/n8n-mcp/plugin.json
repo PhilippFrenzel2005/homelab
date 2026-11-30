@@ -1,0 +1,11 @@
+{
+  "name": "n8n-mcp",
+  "displayName": "n8n SOAR MCP",
+  "version": "1.0.0",
+  "description": "Official n8n Instance MCP Server (workflows, executions, AI agents, skills, nodes, and data tables) routed via /srv/mcp on daybreak.",
+  "suggestedPrompts": [
+    "List all active Homelab SOC workflows in n8n and inspect their latest executions",
+    "Create or update an n8n SOAR playbook and validate its node configuration",
+    "Inspect or call an n8n AI Agent and verify its MCP server connections"
+  ]
+}

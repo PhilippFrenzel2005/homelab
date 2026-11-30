@@ -1,0 +1,28 @@
+# Logrotate policy for Homelab SOC host & Suricata NIDS logs (daybreak + eclipse)
+/srv/soc/data/*.jsonl
+/srv/homelab/soc-data/suricata/*.json
+/srv/homelab/soc-data/suricata/*.log
+{
+    daily
+    rotate 7
+    maxsize 100M
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+}
+
+# Wazuh Manager top-level logs (alerts/archives are rotated internally by wazuh-monitord into YYYY/Mon/*.gz)
+/var/lib/docker/volumes/soc_wazuh_logs/_data/*.log
+{
+    su root systemd-journal
+    daily
+    rotate 7
+    maxsize 50M
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+}

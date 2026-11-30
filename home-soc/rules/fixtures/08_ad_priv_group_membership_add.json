@@ -1,0 +1,27 @@
+{
+  "rule_id": "9b2f4c10-4111-4a22-9c33-000000000108",
+  "must_match": [
+    {
+      "EventID": 4728,
+      "TargetUserName": "Domain Admins",
+      "SubjectUserName": "it_helpdesk"
+    },
+    {
+      "EventID": 4732,
+      "TargetUserName": "Administrators",
+      "SubjectUserName": "Administrator"
+    }
+  ],
+  "must_ignore": [
+    {
+      "EventID": 4728,
+      "TargetUserName": "Marketing Readers",
+      "SubjectUserName": "Administrator"
+    },
+    {
+      "EventID": 4728,
+      "TargetUserName": "Domain Admins",
+      "SubjectUserName": "WIN-DC01$"
+    }
+  ]
+}

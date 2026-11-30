@@ -1,0 +1,31 @@
+title: Windows SAM Registry Hive or NTDS/LSASS Credential Dump
+id: 9b2f4c10-4111-4a22-9c33-000000000110
+status: stable
+description: Detects attempts to dump Windows SAM/SYSTEM registry hives, NTDS.dit Active Directory database, or LSASS process memory.
+level: critical
+tags:
+  - attack.credential_access
+  - attack.t1003.001
+  - attack.t1003.002
+  - attack.t1003.003
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection_reg_save:
+    Image|endswith: "\\reg.exe"
+    CommandLine|contains:
+      - "save hklm\\sam"
+      - "save hklm\\system"
+      - "save hklm\\security"
+  selection_ntds_lsass:
+    CommandLine|contains:
+      - "ntdsutil"
+      - "comsvcs.dll, MiniDump"
+      - "sekurlsa::logonpasswords"
+      - "secretsdump"
+  filter_backup_svc:
+    User: "CORP\\backup-svc"
+  condition: (selection_reg_save or selection_ntds_lsass) and not filter_backup_svc
+falsepositives:
+  - Offline disaster-recovery NTDS backups by dedicated backup accounts

