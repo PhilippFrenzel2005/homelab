@@ -2071,7 +2071,13 @@ def _ensure_pages(client: NocoBaseClient, *, rebuild: bool = False) -> None:
             "Case Board",
             "SafetyCertificateOutlined",
             [
-                ("Kanban Board", [_make_kanban_block(client)]),
+                (
+                    "Kanban Board",
+                    [
+                        _make_iframe_block("/soc-widgets/cases", height="265px"),
+                        _make_kanban_block(client),
+                    ],
+                ),
                 (
                     "All Cases",
                     [
@@ -2096,6 +2102,7 @@ def _ensure_pages(client: NocoBaseClient, *, rebuild: bool = False) -> None:
                 (
                     "Open Alerts",
                     [
+                        _make_iframe_block("/soc-widgets/alerts", height="575px"),
                         _make_table_block(
                             client,
                             "soc_alerts",
@@ -2122,7 +2129,7 @@ def _ensure_pages(client: NocoBaseClient, *, rebuild: bool = False) -> None:
                             filter_params={"status": {"$ne": "closed"}},
                             row_actions=alert_row_actions,
                             page_size=25,
-                        )
+                        ),
                     ],
                 ),
                 (
@@ -2164,6 +2171,7 @@ def _ensure_pages(client: NocoBaseClient, *, rebuild: bool = False) -> None:
                 (
                     "IOCs & Threat Intel",
                     [
+                        _make_iframe_block("/soc-widgets/iocs", height="420px"),
                         _make_table_block(
                             client,
                             "soc_observables",
@@ -2183,7 +2191,7 @@ def _ensure_pages(client: NocoBaseClient, *, rebuild: bool = False) -> None:
                             ],
                             row_actions=ioc_row_actions,
                             page_size=50,
-                        )
+                        ),
                     ],
                 )
             ],
@@ -2192,6 +2200,12 @@ def _ensure_pages(client: NocoBaseClient, *, rebuild: bool = False) -> None:
             "Playbooks & Runs",
             "ApiOutlined",
             [
+                (
+                    "Playbook Deck & Live Hunt",
+                    [
+                        _make_iframe_block("/soc-widgets/playbooks", height="740px"),
+                    ],
+                ),
                 (
                     "Adaptive Responses",
                     [

@@ -40,6 +40,10 @@ def _load_soc_widgets():
 _SOC_WIDGETS = _load_soc_widgets()
 render_pipeline_widget_html = _SOC_WIDGETS.render_pipeline_widget_html
 render_radar_widget_html = _SOC_WIDGETS.render_radar_widget_html
+render_cases_widget_html = _SOC_WIDGETS.render_cases_widget_html
+render_alerts_widget_html = _SOC_WIDGETS.render_alerts_widget_html
+render_iocs_widget_html = _SOC_WIDGETS.render_iocs_widget_html
+render_playbooks_widget_html = _SOC_WIDGETS.render_playbooks_widget_html
 
 ENV_PATH = Path("/srv/soc/.env")
 GRR_BASE_URL = os.environ.get("SOC_GRR_API_URL", "http://127.0.0.1:8899").rstrip("/")
@@ -1563,20 +1567,24 @@ def _fetch_workbench_live() -> dict[str, Any]:
     ncb_key = env.get("NOCOBASE_API_KEY", "")
     n8n_key = env.get("N8N_API_KEY", "")
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=10) as pool:
         f_ops = pool.submit(get_cached_ops, force=False)
         f_cases = pool.submit(_ncb_get, ncb_key, "soc_cases:list?pageSize=200&sort[]=-id")
         f_alerts = pool.submit(_ncb_get, ncb_key, "soc_alerts:list?pageSize=200&sort[]=-id")
+        f_obs = pool.submit(_ncb_get, ncb_key, "soc_observables:list?pageSize=120&sort[]=-id")
         f_actions = pool.submit(_ncb_get, ncb_key, "soc_response_actions:list?pageSize=100&sort[]=-id")
-        f_runs = pool.submit(_ncb_get, ncb_key, "soc_automation_runs:list?pageSize=20&sort[]=-id")
+        f_runs = pool.submit(_ncb_get, ncb_key, "soc_automation_runs:list?pageSize=100&sort[]=-id")
+        f_drills = pool.submit(_ncb_get, ncb_key, "soc_drilldown_searches:list?pageSize=30")
         f_wfs = pool.submit(_n8n_get, n8n_key, "workflows?limit=50")
         f_execs = pool.submit(_n8n_get, n8n_key, "executions?status=running&limit=20")
 
         ops = f_ops.result()
         cases_resp = f_cases.result()
         alerts_resp = f_alerts.result()
+        obs_resp = f_obs.result()
         actions_resp = f_actions.result()
         runs_resp = f_runs.result()
+        drills_resp = f_drills.result()
         wfs_resp = f_wfs.result()
         execs_resp = f_execs.result()
 
@@ -1585,6 +1593,20 @@ def _fetch_workbench_live() -> dict[str, Any]:
     open_cases = [c for c in cases_rows if c.get("status") != "closed"]
     escalated_cases = [c for c in open_cases if c.get("escalated")]
     triaged_cases = [c for c in cases_rows if c.get("ai_verdict") and c.get("ai_verdict") != "pending"]
+    cases_by_status = {"new": 0, "triage": 0, "investigating": 0, "containment": 0, "closed": 0}
+    cases_by_verdict: dict[str, int] = {}
+    conf_vals: list[int] = []
+    for c in cases_rows:
+        st = str(c.get("status") or "new").lower()
+        cases_by_status[st] = cases_by_status.get(st, 0) + 1
+        vd = str(c.get("ai_verdict") or "pending").lower()
+        cases_by_verdict[vd] = cases_by_verdict.get(vd, 0) + 1
+        if c.get("ai_confidence"):
+            try:
+                conf_vals.append(int(c["ai_confidence"]))
+            except (TypeError, ValueError):
+                pass
+    avg_conf = round(sum(conf_vals) / len(conf_vals)) if conf_vals else 0
 
     active_mitre: set[str] = set()
     for c in open_cases:
@@ -1597,29 +1619,87 @@ def _fetch_workbench_live() -> dict[str, Any]:
     alerts_total = int((alerts_resp.get("meta") or {}).get("count", len(alerts_rows)))
     by_sev: dict[str, int] = {}
     by_src: dict[str, int] = {}
+    by_host: dict[str, int] = {}
     rule_counts: dict[str, int] = {}
     open_alerts = 0
+    recent_high_alerts: list[dict[str, Any]] = []
     for a in alerts_rows:
         sv = str(a.get("severity") or "medium").lower()
         by_sev[sv] = by_sev.get(sv, 0) + 1
         sr = str(a.get("source") or "elastic_security").lower()
         by_src[sr] = by_src.get(sr, 0) + 1
+        hn = str(a.get("host_name") or "unknown").strip()
+        if hn:
+            by_host[hn] = by_host.get(hn, 0) + 1
         rn = str(a.get("rule_name") or a.get("title") or "Unknown Rule").strip()
         if rn:
             rule_counts[rn] = rule_counts.get(rn, 0) + 1
-        if str(a.get("status") or "").lower() in ("open", "escalated"):
+        ast = str(a.get("status") or "").lower()
+        if ast in ("open", "escalated"):
             open_alerts += 1
+            if len(recent_high_alerts) < 12:
+                recent_high_alerts.append(
+                    {
+                        "id": a.get("id"),
+                        "alert_uuid": a.get("alert_uuid"),
+                        "severity": sv,
+                        "status": ast,
+                        "source": sr,
+                        "rule_name": rn,
+                        "host_name": hn,
+                        "risk_score": a.get("risk_score"),
+                        "kibana_url": a.get("kibana_url"),
+                        "detected_at": a.get("detected_at"),
+                    }
+                )
         for t in str(a.get("mitre_techniques") or "").split(","):
             t = t.strip().upper()
-            if t and str(a.get("status") or "").lower() in ("open", "escalated"):
+            if t and ast in ("open", "escalated"):
                 active_mitre.add(t)
+
+    obs_rows = obs_resp.get("data") or []
+    obs_total = int((obs_resp.get("meta") or {}).get("count", len(obs_rows)))
+    obs_by_verdict: dict[str, int] = {}
+    obs_by_type: dict[str, int] = {}
+    for o in obs_rows:
+        ov = str(o.get("verdict") or "unknown").lower()
+        obs_by_verdict[ov] = obs_by_verdict.get(ov, 0) + 1
+        ot = str(o.get("ioc_type") or "other").lower()
+        obs_by_type[ot] = obs_by_type.get(ot, 0) + 1
 
     actions_rows = actions_resp.get("data") or []
     actions_total = int((actions_resp.get("meta") or {}).get("count", len(actions_rows)))
     pending_approvals = [a for a in actions_rows if a.get("status") == "pending_approval"]
+    actions_by_status: dict[str, int] = {}
+    for act in actions_rows:
+        st = str(act.get("status") or "completed").lower()
+        actions_by_status[st] = actions_by_status.get(st, 0) + 1
 
     runs_rows = runs_resp.get("data") or []
     runs_total = int((runs_resp.get("meta") or {}).get("count", len(runs_rows)))
+    run_stats: dict[str, dict[str, Any]] = {}
+    run_by_status = {"success": 0, "running": 0, "error": 0}
+    for r in runs_rows:
+        wf_name = str(r.get("workflow_name") or "Unknown")
+        prefix = wf_name.split(" ", 1)[0]
+        st = str(r.get("status") or "success").lower()
+        run_by_status[st] = run_by_status.get(st, 0) + 1
+        entry = run_stats.setdefault(prefix, {"count": 0, "success": 0, "error": 0, "durations": [], "last_summary": "", "last_status": st})
+        entry["count"] += 1
+        if st == "success":
+            entry["success"] += 1
+        elif st == "error":
+            entry["error"] += 1
+        if r.get("duration_ms"):
+            try:
+                entry["durations"].append(int(r["duration_ms"]))
+            except (TypeError, ValueError):
+                pass
+        if not entry["last_summary"] and r.get("summary"):
+            entry["last_summary"] = str(r["summary"])[:120]
+    for entry in run_stats.values():
+        durs = entry.pop("durations", [])
+        entry["avg_ms"] = round(sum(durs) / len(durs)) if durs else 0
 
     wfs = [
         {"id": w.get("id"), "name": w.get("name"), "active": bool(w.get("active"))}
@@ -1639,22 +1719,65 @@ def _fetch_workbench_live() -> dict[str, Any]:
             "open": len(open_cases),
             "escalated": len(escalated_cases),
             "triaged": len(triaged_cases),
+            "avg_confidence": avg_conf,
+            "by_status": cases_by_status,
+            "by_verdict": cases_by_verdict,
+            "recent": [
+                {
+                    "id": c.get("id"),
+                    "case_key": c.get("case_key"),
+                    "title": c.get("title"),
+                    "status": c.get("status"),
+                    "priority": c.get("priority"),
+                    "escalated": bool(c.get("escalated")),
+                    "ai_verdict": c.get("ai_verdict"),
+                    "ai_confidence": c.get("ai_confidence"),
+                    "host_name": c.get("host_name"),
+                    "alert_count": c.get("alert_count"),
+                }
+                for c in open_cases[:8]
+            ],
         },
         "alerts": {
             "total": alerts_total,
             "open": open_alerts,
             "by_severity": by_sev,
             "by_source": by_src,
+            "by_host": sorted(by_host.items(), key=lambda kv: (-kv[1], kv[0]))[:8],
             "top_rules": sorted(rule_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:8],
+            "recent_high": recent_high_alerts,
+        },
+        "observables": {
+            "total": obs_total,
+            "by_verdict": obs_by_verdict,
+            "by_type": obs_by_type,
+            "recent": [
+                {
+                    "id": o.get("id"),
+                    "ioc_type": o.get("ioc_type"),
+                    "value": o.get("value"),
+                    "verdict": o.get("verdict"),
+                    "source_feed": o.get("source_feed"),
+                    "host_name": o.get("host_name"),
+                    "enrichment_summary": o.get("enrichment_summary"),
+                    "kibana_drilldown_url": o.get("kibana_drilldown_url"),
+                }
+                for o in obs_rows[:12]
+            ],
         },
         "pending_approvals": pending_approvals[:20],
         "response_actions_total": actions_total,
-        "recent_runs": runs_rows[:16],
+        "response_actions_by_status": actions_by_status,
+        "recent_actions": actions_rows[:10],
+        "recent_runs": runs_rows[:18],
+        "drilldowns": drills_resp.get("data") or [],
         "n8n": {
             "active_count": sum(1 for w in wfs if w["active"]),
             "total_count": len(wfs),
             "running_count": len(running_execs),
             "total_runs": runs_total,
+            "run_by_status": run_by_status,
+            "run_stats": run_stats,
             "workflows": wfs,
         },
         "grr": {
@@ -1741,6 +1864,130 @@ def simulate_t1_alert(scenario: str) -> tuple[int, dict[str, Any]]:
         return 502, {"ok": False, "error": f"Failed to trigger n8n intake webhook: {exc}"}
 
 
+def lookup_ioc_live(term: str) -> tuple[int, dict[str, Any]]:
+    """Query self-hosted OpenCTI GraphQL + ThreatFox + NVD + DuckDuckGo in parallel."""
+    q = (term or "").strip()
+    if not q:
+        return 400, {"ok": False, "error": "Query term is required"}
+    env = _load_env()
+    opencti_token = env.get("OPENCTI_ADMIN_TOKEN") or env.get("SOC_OPENCTI_TOKEN", "")
+    out: dict[str, Any] = {"ok": True, "query": q, "opencti": {}, "threatfox": {}, "nvd": {}, "web": {}}
+
+    def _q_opencti() -> dict[str, Any]:
+        if not opencti_token:
+            return {"note": "OpenCTI token not configured"}
+        req = urllib.request.Request(
+            "http://100.81.76.81:8463/graphql",
+            data=json.dumps(
+                {
+                    "query": """query($search: String) {
+                      stixCyberObservables(search: $search, first: 6) {
+                        edges { node { entity_type observable_value x_opencti_score x_opencti_description } }
+                      }
+                      indicators(search: $search, first: 6) {
+                        edges { node { name pattern x_opencti_score valid_from } }
+                      }
+                      attackPatterns(search: $search, first: 4) {
+                        edges { node { name x_mitre_id description } }
+                      }
+                    }""",
+                    "variables": {"search": q},
+                }
+            ).encode("utf-8"),
+            headers={"Authorization": f"Bearer {opencti_token}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=7.0) as resp:
+                d = (json.loads(resp.read().decode("utf-8")) or {}).get("data") or {}
+            return {
+                "observables": [e["node"] for e in (d.get("stixCyberObservables") or {}).get("edges") or []],
+                "indicators": [e["node"] for e in (d.get("indicators") or {}).get("edges") or []],
+                "attack_patterns": [
+                    {"id": e["node"].get("x_mitre_id"), "name": e["node"].get("name"), "desc": str(e["node"].get("description") or "")[:200]}
+                    for e in (d.get("attackPatterns") or {}).get("edges") or []
+                ],
+            }
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+            return {"error": str(exc)}
+
+    def _q_threatfox() -> dict[str, Any]:
+        if not (re.match(r"^(?:\d{1,3}\.){3}\d{1,3}$", q) or re.match(r"^[a-fA-F0-9]{32,64}$", q) or re.match(r"^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$", q)):
+            return {"skipped": True}
+        req = urllib.request.Request(
+            "https://threatfox-api.abuse.ch/api/v1/",
+            data=json.dumps({"query": "search_ioc", "search_term": q}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "User-Agent": "HomelabSOC/1.0"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=6.0) as resp:
+                d = json.loads(resp.read().decode("utf-8"))
+            hits = d.get("data") if isinstance(d.get("data"), list) else []
+            return {"status": d.get("query_status"), "hits": hits[:4]}
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+            return {"note": str(exc)}
+
+    def _q_nvd() -> dict[str, Any]:
+        m = re.search(r"CVE-\d{4}-\d{4,7}", q, re.IGNORECASE)
+        if not m:
+            return {"skipped": True}
+        cve_id = m.group(0).upper()
+        try:
+            with urllib.request.urlopen(f"https://services.nvd.nist.gov/rest/json/cves/2.0?cveId={cve_id}", timeout=6.0) as resp:
+                d = json.loads(resp.read().decode("utf-8"))
+            vulns = d.get("vulnerabilities") or []
+            if not vulns:
+                return {"id": cve_id, "found": False}
+            cve = vulns[0].get("cve") or {}
+            desc = next((x.get("value", "") for x in (cve.get("descriptions") or []) if x.get("lang") == "en"), "")
+            return {"id": cve.get("id"), "published": cve.get("published"), "description": desc[:450]}
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+            return {"note": str(exc)}
+
+    def _q_web() -> dict[str, Any]:
+        try:
+            url = f"https://api.duckduckgo.com/?q={urllib.parse.quote(q)}&format=json&no_html=1&skip_disambig=1"
+            with urllib.request.urlopen(url, timeout=5.0) as resp:
+                d = json.loads(resp.read().decode("utf-8"))
+            return {
+                "heading": d.get("Heading") or "",
+                "abstract": str(d.get("AbstractText") or "")[:400],
+                "url": d.get("AbstractURL") or "",
+            }
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+            return {"note": str(exc)}
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        f_octi = pool.submit(_q_opencti)
+        f_tf = pool.submit(_q_threatfox)
+        f_nvd = pool.submit(_q_nvd)
+        f_web = pool.submit(_q_web)
+        out["opencti"] = f_octi.result()
+        out["threatfox"] = f_tf.result()
+        out["nvd"] = f_nvd.result()
+        out["web"] = f_web.result()
+    return 200, out
+
+
+def proxy_n8n_webhook(webhook_path: str, body: dict[str, Any], timeout: float = 35.0) -> tuple[int, dict[str, Any]]:
+    req = urllib.request.Request(
+        f"http://127.0.0.1:5678/webhook/{webhook_path.lstrip('/')}",
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8")
+            data = json.loads(raw) if raw else {"ok": True}
+        with _WORKBENCH_CACHE_LOCK:
+            _WORKBENCH_CACHE["ts"] = 0.0
+        return 200, data if isinstance(data, dict) else {"ok": True, "data": data}
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+        return 502, {"ok": False, "error": str(exc)}
+
+
 class PortalHandler(BaseHTTPRequestHandler):
     def _send_html(self, status: int, html_text: str) -> None:
         payload = html_text.encode("utf-8")
@@ -1809,6 +2056,22 @@ class PortalHandler(BaseHTTPRequestHandler):
 
         if path == "/soc-widgets/radar":
             self._send_html(200, render_radar_widget_html())
+            return
+
+        if path == "/soc-widgets/cases":
+            self._send_html(200, render_cases_widget_html())
+            return
+
+        if path == "/soc-widgets/alerts":
+            self._send_html(200, render_alerts_widget_html())
+            return
+
+        if path == "/soc-widgets/iocs":
+            self._send_html(200, render_iocs_widget_html())
+            return
+
+        if path == "/soc-widgets/playbooks":
+            self._send_html(200, render_playbooks_widget_html())
             return
 
         if path == "/api/purple/status":
@@ -2235,6 +2498,43 @@ class PortalHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
                 return
             status, res = simulate_t1_alert(str(body.get("scenario") or "kerberoast"))
+            self._send_json(status, res)
+            return
+
+        if path == "/api/actions/ioc-lookup":
+            if not self._is_authelia_philipp():
+                self._send_json(403, {"ok": False, "error": "Authelia SSO authentication required"})
+                return
+            body = self._read_json_body()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
+                return
+            status, res = lookup_ioc_live(str(body.get("query") or ""))
+            self._send_json(status, res)
+            return
+
+        if path == "/api/actions/drilldown-run":
+            if not self._is_authelia_philipp():
+                self._send_json(403, {"ok": False, "error": "Authelia SSO authentication required"})
+                return
+            body = self._read_json_body()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
+                return
+            status, res = proxy_n8n_webhook("soc-drilldown", body, timeout=25.0)
+            self._send_json(status, res)
+            return
+
+        if path == "/api/actions/adaptive-proxy":
+            if not self._is_authelia_philipp():
+                self._send_json(403, {"ok": False, "error": "Authelia SSO authentication required"})
+                return
+            body = self._read_json_body()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "Invalid JSON body"})
+                return
+            body.setdefault("requested_by", "Philipp")
+            status, res = proxy_n8n_webhook("soc-adaptive-response", body, timeout=90.0)
             self._send_json(status, res)
             return
 

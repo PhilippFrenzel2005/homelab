@@ -1060,3 +1060,764 @@ setInterval(() => loadRadar(false), 7000);
 </body>
 </html>
 """
+
+
+def render_cases_widget_html() -> str:
+    return rf"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Homelab SOC Case Lifecycle</title>
+<style>
+{_SHARED_CSS}
+.top-row {{
+  display: grid;
+  grid-template-columns: 1.85fr 1fr;
+  gap: 12px;
+}}
+@media (max-width: 980px) {{ .top-row {{ grid-template-columns: 1fr; }} }}
+.flow-dash {{ stroke-dasharray: 6 6; animation: dashMove 1.4s linear infinite; }}
+@keyframes dashMove {{ to {{ stroke-dashoffset: -24; }} }}
+.verdict-grid {{
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}}
+.v-card {{
+  background: rgba(11, 16, 28, 0.85);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}}
+.v-lbl {{ font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }}
+.v-num {{ font-size: 19px; font-weight: 800; font-family: var(--mono); color: #f8fafc; }}
+.bar-row {{ display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(148,163,184,0.12); }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top-row">
+    <!-- Animated Case Lifecycle Funnel -->
+    <div class="panel">
+      <div class="panel-hdr">
+        <div class="panel-title"><span class="dot cyan pulse"></span>Live Case Lifecycle Pipeline — Drag Cards on Kanban Below to Advance</div>
+        <span class="badge violet" id="c-sync">LIVE · 5s</span>
+      </div>
+      <div style="overflow-x:auto;">
+        <svg viewBox="0 0 760 116" style="width:100%;min-width:600px;height:auto;display:block;">
+          <defs>
+            <filter id="cglow" x="-30%" y="-30%" width="160%" height="160%">
+              <feGaussianBlur stdDeviation="2.8" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+            </filter>
+          </defs>
+          <path id="cf1" d="M 134 54 L 166 54" stroke="#38bdf8" stroke-width="2.2" class="flow-dash"/>
+          <path id="cf2" d="M 284 54 L 316 54" stroke="#fbbf24" stroke-width="2.2" class="flow-dash"/>
+          <path id="cf3" d="M 434 54 L 466 54" stroke="#fb923c" stroke-width="2.2" class="flow-dash"/>
+          <path id="cf4" d="M 584 54 L 616 54" stroke="#34d399" stroke-width="2.2" class="flow-dash"/>
+          <circle r="3.5" fill="#38bdf8" filter="url(#cglow)"><animateMotion dur="1.3s" repeatCount="indefinite"><mpath href="#cf1"/></animateMotion></circle>
+          <circle r="3.5" fill="#fbbf24" filter="url(#cglow)"><animateMotion dur="1.3s" repeatCount="indefinite" begin="0.25s"><mpath href="#cf2"/></animateMotion></circle>
+          <circle r="3.5" fill="#fb923c" filter="url(#cglow)"><animateMotion dur="1.3s" repeatCount="indefinite" begin="0.5s"><mpath href="#cf3"/></animateMotion></circle>
+          <circle r="3.5" fill="#34d399" filter="url(#cglow)"><animateMotion dur="1.3s" repeatCount="indefinite" begin="0.75s"><mpath href="#cf4"/></animateMotion></circle>
+
+          <g>
+            <rect x="14" y="14" width="120" height="82" rx="10" fill="#131c30" stroke="rgba(56,189,248,0.55)" stroke-width="1.4"/>
+            <text x="74" y="34" text-anchor="middle" fill="#7dd3fc" font-size="10.5" font-weight="700">1 · NEW</text>
+            <text id="st-new" x="74" y="66" text-anchor="middle" fill="#f8fafc" font-size="26" font-weight="800" font-family="JetBrains Mono, monospace">0</text>
+            <text x="74" y="84" text-anchor="middle" fill="#64748b" font-size="9.5">Correlated Intake</text>
+          </g>
+          <g>
+            <rect x="166" y="14" width="118" height="82" rx="10" fill="#1c1a24" stroke="rgba(251,191,36,0.55)" stroke-width="1.4"/>
+            <text x="225" y="34" text-anchor="middle" fill="#fde68a" font-size="10.5" font-weight="700">2 · TRIAGE</text>
+            <text id="st-triage" x="225" y="66" text-anchor="middle" fill="#f8fafc" font-size="26" font-weight="800" font-family="JetBrains Mono, monospace">0</text>
+            <text x="225" y="84" text-anchor="middle" fill="#64748b" font-size="9.5">T1 AI Analyzed</text>
+          </g>
+          <g>
+            <rect x="316" y="14" width="118" height="82" rx="10" fill="#211824" stroke="rgba(251,146,60,0.6)" stroke-width="1.5"/>
+            <text x="375" y="34" text-anchor="middle" fill="#fdba74" font-size="10.5" font-weight="700">3 · INVESTIGATING</text>
+            <text id="st-investigating" x="375" y="66" text-anchor="middle" fill="#f8fafc" font-size="26" font-weight="800" font-family="JetBrains Mono, monospace">0</text>
+            <text x="375" y="84" text-anchor="middle" fill="#64748b" font-size="9.5">Escalated to T2</text>
+          </g>
+          <g>
+            <rect x="466" y="14" width="118" height="82" rx="10" fill="#241522" stroke="rgba(251,113,133,0.6)" stroke-width="1.5"/>
+            <text x="525" y="34" text-anchor="middle" fill="#fda4af" font-size="10.5" font-weight="700">4 · CONTAINMENT</text>
+            <text id="st-containment" x="525" y="66" text-anchor="middle" fill="#f8fafc" font-size="26" font-weight="800" font-family="JetBrains Mono, monospace">0</text>
+            <text x="525" y="84" text-anchor="middle" fill="#64748b" font-size="9.5">Approved Airgap</text>
+          </g>
+          <g>
+            <rect x="616" y="14" width="128" height="82" rx="10" fill="#122124" stroke="rgba(52,211,153,0.55)" stroke-width="1.4"/>
+            <text x="680" y="34" text-anchor="middle" fill="#6ee7b7" font-size="10.5" font-weight="700">5 · CLOSED</text>
+            <text id="st-closed" x="680" y="66" text-anchor="middle" fill="#f8fafc" font-size="26" font-weight="800" font-family="JetBrains Mono, monospace">0</text>
+            <text x="680" y="84" text-anchor="middle" fill="#64748b" font-size="9.5">Synced to Kibana</text>
+          </g>
+        </svg>
+      </div>
+      <div class="bar-row">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <select class="sel" id="c-sim-scen">
+            <option value="lsass_c2">Simulate: Critical LSASS + C2 (win-ws01)</option>
+            <option value="kerberoast">Simulate: Kerberoasting (win-dc01)</option>
+            <option value="ssh_brute">Simulate: SSH Brute + Sudo (lin-srv01)</option>
+          </select>
+          <button class="btn primary sm" id="c-sim-btn" onclick="simCase()">⚡ Spawn &amp; Auto-Triage Case</button>
+          <button class="btn sm" onclick="loadCases(true)">Refresh</button>
+        </div>
+        <div style="font-size:11px;color:#94a3b8;">Click any Kanban card below to open the 5-tab Investigation &amp; Adaptive Response Drawer</div>
+      </div>
+    </div>
+
+    <!-- AI Triage Verdict Breakdown -->
+    <div class="panel">
+      <div class="panel-hdr">
+        <div class="panel-title"><span class="dot violet"></span>T1 AI Triage Telemetry</div>
+        <span class="badge cyan" id="c-conf">Avg Conf: —%</span>
+      </div>
+      <div class="verdict-grid">
+        <div class="v-card"><div class="v-lbl">Escalated (T1 → T2)</div><div class="v-num" id="v-esc" style="color:#fda4af;">0</div></div>
+        <div class="v-card"><div class="v-lbl">True Positive</div><div class="v-num" id="v-tp" style="color:#fb7185;">0</div></div>
+        <div class="v-card"><div class="v-lbl">Needs Investigation</div><div class="v-num" id="v-ni" style="color:#fbbf24;">0</div></div>
+        <div class="v-card"><div class="v-lbl">Benign / False Pos</div><div class="v-num" id="v-ben" style="color:#34d399;">0</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+let tt = null;
+function showToast(m, err=false) {{
+  const t = $('toast'); t.textContent = m; t.className = 'toast show' + (err ? ' err' : '');
+  clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 5000);
+}}
+async function simCase() {{
+  const b = $('c-sim-btn'); b.disabled = true;
+  try {{
+    const r = await fetch('/soc-portal-api/actions/simulate-t1-alert', {{
+      method: 'POST', headers: {{'Content-Type':'application/json'}},
+      body: JSON.stringify({{ scenario: $('c-sim-scen').value }}),
+    }});
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP '+r.status));
+    showToast(`Case ${{d.case_key || '#'+d.case_id}} opened! T1 DeepSeek V4.1 Flash is triaging now — click Refresh on the Kanban below.`);
+    setTimeout(() => loadCases(true), 1200);
+  }} catch (e) {{ showToast('Failed: '+e.message, true); }}
+  finally {{ b.disabled = false; }}
+}}
+async function loadCases(force=false) {{
+  try {{
+    const r = await fetch('/soc-portal-api/soc-workbench/live' + (force ? '?force=1' : ''));
+    const d = await r.json();
+    const c = d.cases || {{}};
+    const st = c.by_status || {{}};
+    const vd = c.by_verdict || {{}};
+    $('st-new').textContent = st.new || 0;
+    $('st-triage').textContent = st.triage || 0;
+    $('st-investigating').textContent = st.investigating || 0;
+    $('st-containment').textContent = st.containment || 0;
+    $('st-closed').textContent = st.closed || 0;
+    $('v-esc').textContent = c.escalated || 0;
+    $('v-tp').textContent = vd.true_positive || 0;
+    $('v-ni').textContent = vd.needs_investigation || 0;
+    $('v-ben').textContent = (vd.benign_test || 0) + (vd.false_positive || 0);
+    $('c-conf').textContent = `Avg Conf: ${{c.avg_confidence || 0}}%`;
+    $('c-sync').textContent = `LIVE · ${{new Date().toLocaleTimeString([], {{hour:'2-digit',minute:'2-digit',second:'2-digit'}})}}`;
+  }} catch (_) {{}}
+}}
+loadCases();
+setInterval(() => loadCases(false), 6000);
+</script>
+</body>
+</html>
+"""
+
+
+def render_alerts_widget_html() -> str:
+    return rf"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Homelab SOC Alert Triage Deck</title>
+<style>
+{_SHARED_CSS}
+.sev-strip {{
+  display: grid;
+  grid-template-columns: repeat(5, minmax(120px, 1fr));
+  gap: 10px;
+}}
+@media (max-width: 820px) {{ .sev-strip {{ grid-template-columns: repeat(2, 1fr); }} }}
+.skpi {{
+  background: linear-gradient(160deg, rgba(21,29,46,0.94), rgba(12,17,29,0.97));
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 12px;
+}}
+.skpi .lbl {{ font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); display:flex; justify-content:space-between; }}
+.skpi .num {{ font-size: 22px; font-weight: 800; font-family: var(--mono); margin-top: 2px; }}
+.flow-dash {{ stroke-dasharray: 6 6; animation: dashMove 1.4s linear infinite; }}
+@keyframes dashMove {{ to {{ stroke-dashoffset: -24; }} }}
+.split {{
+  display: grid;
+  grid-template-columns: 1fr 1.65fr;
+  gap: 12px;
+}}
+@media (max-width: 960px) {{ .split {{ grid-template-columns: 1fr; }} }}
+.bar-list {{ display:flex; flex-direction:column; gap:7px; }}
+.bar-lbl {{ display:flex; justify-content:space-between; font-size:11px; color:#cbd5e1; }}
+.bar-lbl span:last-child {{ font-family:var(--mono); color:#7dd3fc; font-weight:700; }}
+.bar-track {{ height:6px; background:rgba(148,163,184,0.12); border-radius:99px; overflow:hidden; margin-top:2px; }}
+.bar-fill {{ height:100%; border-radius:99px; }}
+.sig-list {{ display:flex; flex-direction:column; gap:6px; max-height: 235px; overflow-y:auto; padding-right:4px; }}
+.sig-row {{
+  display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;
+  padding: 7px 10px; border-radius: 8px;
+  background: rgba(10, 15, 26, 0.85);
+  border: 1px solid rgba(148,163,184,0.14);
+  border-left: 3px solid #38bdf8;
+}}
+.sig-row.critical {{ border-left-color: #fb7185; }}
+.sig-row.high {{ border-left-color: #fb923c; }}
+.sig-row.medium {{ border-left-color: #fbbf24; }}
+.sig-main {{ min-width: 220px; flex: 1; }}
+.sig-title {{ font-size: 12px; font-weight: 700; color: #f1f5f9; }}
+.sig-sub {{ font-size: 10.5px; color: #94a3b8; font-family: var(--mono); margin-top: 2px; }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="sev-strip">
+    <div class="skpi" style="border-color:rgba(251,113,133,0.45);"><div class="lbl"><span>Critical</span><span class="dot rose"></span></div><div class="num" id="a-crit" style="color:#fda4af;">—</div></div>
+    <div class="skpi" style="border-color:rgba(251,146,60,0.42);"><div class="lbl"><span>High</span><span class="dot amber"></span></div><div class="num" id="a-high" style="color:#fdba74;">—</div></div>
+    <div class="skpi"><div class="lbl"><span>Medium</span><span class="dot amber"></span></div><div class="num" id="a-med" style="color:#fde68a;">—</div></div>
+    <div class="skpi"><div class="lbl"><span>Low / Info</span><span class="dot cyan"></span></div><div class="num" id="a-low" style="color:#7dd3fc;">—</div></div>
+    <div class="skpi" style="border-color:rgba(56,189,248,0.45);"><div class="lbl"><span>Open / Escalated</span><span class="dot cyan pulse"></span></div><div class="num" id="a-open" style="color:#67e8f9;">—</div></div>
+  </div>
+
+  <!-- Animated Signal Deduplication Pipeline -->
+  <div class="panel">
+    <div class="panel-hdr">
+      <div class="panel-title"><span class="dot rose pulse"></span>Live Alert Signal Pipeline — Ingestion → Deduplication → Auto-Escalation</div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <a class="btn sm" href="https://elastic.frenzel.lol/app/security/alerts" target="_blank">Kibana Alerts ↗</a>
+        <button class="btn sm" onclick="loadAlerts(true)">Refresh</button>
+      </div>
+    </div>
+    <div style="overflow-x:auto;">
+      <svg viewBox="0 0 1120 96" style="width:100%;min-width:860px;height:auto;display:block;">
+        <path id="ap1" d="M 244 48 L 304 48" stroke="#22d3ee" stroke-width="2.2" class="flow-dash"/>
+        <path id="ap2" d="M 544 48 L 604 48" stroke="#a78bfa" stroke-width="2.2" class="flow-dash"/>
+        <path id="ap3" d="M 844 36 L 904 28" stroke="#fb7185" stroke-width="2.2" class="flow-dash"/>
+        <path id="ap4" d="M 844 60 L 904 68" stroke="#38bdf8" stroke-width="1.8" class="flow-dash"/>
+        <circle r="3.5" fill="#22d3ee"><animateMotion dur="1.4s" repeatCount="indefinite"><mpath href="#ap1"/></animateMotion></circle>
+        <circle r="3.5" fill="#a78bfa"><animateMotion dur="1.4s" repeatCount="indefinite" begin="0.3s"><mpath href="#ap2"/></animateMotion></circle>
+        <circle r="3.5" fill="#fb7185"><animateMotion dur="1.3s" repeatCount="indefinite" begin="0.6s"><mpath href="#ap3"/></animateMotion></circle>
+        <circle r="3" fill="#38bdf8"><animateMotion dur="1.8s" repeatCount="indefinite" begin="0.8s"><mpath href="#ap4"/></animateMotion></circle>
+
+        <rect x="10" y="14" width="234" height="68" rx="10" fill="#131c2e" stroke="rgba(34,211,238,0.48)"/>
+        <text x="24" y="37" fill="#67e8f9" font-size="11" font-weight="700">MULTI-SENSOR INGESTION</text>
+        <text id="ap-src" x="24" y="57" fill="#cbd5e1" font-size="11" font-family="JetBrains Mono, monospace">Elastic · EDR · YARA · Suricata</text>
+        <text id="ap-tot" x="24" y="72" fill="#94a3b8" font-size="10">Loading…</text>
+
+        <rect x="304" y="14" width="240" height="68" rx="10" fill="#161a30" stroke="rgba(167,139,250,0.52)"/>
+        <text x="318" y="37" fill="#c4b5fd" font-size="11" font-weight="700">CORRELATION ENGINE (n8n 01)</text>
+        <text x="318" y="57" fill="#cbd5e1" font-size="11" font-family="JetBrains Mono, monospace">dedup_key = host::rule_family</text>
+        <text x="318" y="72" fill="#94a3b8" font-size="10">Eliminates duplicate 1:1 alert storms</text>
+
+        <rect x="604" y="14" width="240" height="68" rx="10" fill="#1b1929" stroke="rgba(251,191,36,0.5)"/>
+        <text x="618" y="37" fill="#fde68a" font-size="11" font-weight="700">SEVERITY &amp; GRR ENRICHMENT</text>
+        <text x="618" y="57" fill="#cbd5e1" font-size="11" font-family="JetBrains Mono, monospace">Auto-resolve GRR client_id</text>
+        <text x="618" y="72" fill="#94a3b8" font-size="10">Builds Elastic &amp; GRR deep pivots</text>
+
+        <rect x="904" y="8" width="206" height="36" rx="8" fill="rgba(244,63,94,0.16)" stroke="rgba(251,113,133,0.6)"/>
+        <text x="916" y="30" fill="#fecdd3" font-size="11" font-weight="700">High/Crit → Case + T1 AI</text>
+        <rect x="904" y="52" width="206" height="36" rx="8" fill="rgba(56,189,248,0.12)" stroke="rgba(56,189,248,0.45)"/>
+        <text x="916" y="74" fill="#bae6fd" font-size="11" font-weight="700">Med/Low → Alert Queue</text>
+      </svg>
+    </div>
+  </div>
+
+  <div class="split">
+    <div class="panel">
+      <div class="panel-hdr"><div class="panel-title"><span class="dot cyan"></span>Top Targeted Hosts &amp; Sources</div></div>
+      <div class="bar-list" id="a-hosts"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-hdr">
+        <div class="panel-title"><span class="dot amber pulse"></span>Live Open Signals — 1-Click Triage &amp; Kibana Sync</div>
+        <span class="badge cyan" id="a-feed-cnt">0 shown</span>
+      </div>
+      <div class="sig-list" id="a-feed">
+        <div style="color:#94a3b8">Loading active signals…</div>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+let tt = null;
+function showToast(m, err=false) {{
+  const t = $('toast'); t.textContent = m; t.className = 'toast show' + (err ? ' err' : '');
+  clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 5000);
+}}
+async function alertAct(payload, btn, okMsg) {{
+  btn.disabled = true;
+  try {{
+    const r = await fetch('/soc-portal-api/actions/adaptive-proxy', {{
+      method: 'POST', headers: {{'Content-Type':'application/json'}},
+      body: JSON.stringify(payload),
+    }});
+    const d = await r.json();
+    if (!r.ok || d.ok === false) throw new Error(d.error || ('HTTP '+r.status));
+    showToast(okMsg || d.message || 'Done');
+    setTimeout(() => loadAlerts(true), 1000);
+  }} catch (e) {{ showToast('Error: '+e.message, true); }}
+  finally {{ btn.disabled = false; }}
+}}
+async function loadAlerts(force=false) {{
+  try {{
+    const r = await fetch('/soc-portal-api/soc-workbench/live' + (force ? '?force=1' : ''));
+    const d = await r.json();
+    const a = d.alerts || {{}};
+    const sev = a.by_severity || {{}};
+    $('a-crit').textContent = sev.critical || 0;
+    $('a-high').textContent = sev.high || 0;
+    $('a-med').textContent = sev.medium || 0;
+    $('a-low').textContent = (sev.low || 0) + (sev.informational || 0);
+    $('a-open').textContent = a.open || 0;
+    $('ap-tot').textContent = `${{a.total || 0}} total signals · ${{a.open || 0}} active`;
+
+    const hosts = (a.by_host || []).slice(0, 6);
+    const hMax = Math.max(1, ...hosts.map(x => x[1]));
+    $('a-hosts').innerHTML = hosts.length ? hosts.map(([h, n]) => `
+      <div>
+        <div class="bar-lbl"><span>${{h}}</span><span>${{n}}</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:${{(n/hMax*100).toFixed(1)}}%;background:linear-gradient(90deg,#22d3ee,#a78bfa)"></div></div>
+      </div>`).join('') : '<div style="color:#94a3b8">No host stats yet.</div>';
+
+    const feed = a.recent_high || [];
+    $('a-feed-cnt').textContent = `${{feed.length}} active`;
+    $('a-feed').innerHTML = feed.length ? feed.map(sig => {{
+      const s = sig.severity || 'medium';
+      const badgeCls = s === 'critical' ? 'rose' : (s === 'high' ? 'amber' : 'cyan');
+      const kurl = sig.kibana_url || 'https://elastic.frenzel.lol/app/security/alerts';
+      return `
+        <div class="sig-row ${{s}}">
+          <div class="sig-main">
+            <div class="sig-title"><span class="badge ${{badgeCls}}" style="margin-right:6px;">${{s.toUpperCase()}}</span>${{sig.rule_name}}</div>
+            <div class="sig-sub">host=${{sig.host_name}} · src=${{sig.source}} · status=${{sig.status}} · id=#${{sig.id}}</div>
+          </div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button class="btn sm" onclick='alertAct({{action_type:"elastic_ack",alert_id:${{sig.id}},alert_uuid:${{JSON.stringify(sig.alert_uuid||"")}},host_name:${{JSON.stringify(sig.host_name||"")}}}},this,"Acknowledged alert #${{sig.id}} in NocoBase & Kibana")'>Ack</button>
+            <button class="btn sm danger" onclick='alertAct({{action_type:"elastic_close",alert_id:${{sig.id}},alert_uuid:${{JSON.stringify(sig.alert_uuid||"")}},host_name:${{JSON.stringify(sig.host_name||"")}}}},this,"Closed alert #${{sig.id}} in NocoBase & Kibana")'>Close</button>
+            <button class="btn sm primary" onclick='alertAct({{action_type:"grr_processes",alert_id:${{sig.id}},host_name:${{JSON.stringify(sig.host_name||"")}}}},this,"Started GRR ListProcesses on ${{sig.host_name}}")'>GRR Proc</button>
+            <a class="btn sm" href="${{kurl}}" target="_blank">Kibana ↗</a>
+          </div>
+        </div>`;
+    }}).join('') : '<div style="color:#34d399;padding:8px;">All clear — zero open high-priority signals in queue.</div>';
+  }} catch (_) {{}}
+}}
+loadAlerts();
+setInterval(() => loadAlerts(false), 7000);
+</script>
+</body>
+</html>
+"""
+
+
+def render_iocs_widget_html() -> str:
+    return rf"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Homelab SOC IOC & Threat Intel Hub</title>
+<style>
+{_SHARED_CSS}
+.kpi-4 {{ display:grid; grid-template-columns: repeat(4, minmax(140px,1fr)); gap:10px; }}
+@media (max-width:780px) {{ .kpi-4 {{ grid-template-columns: repeat(2,1fr); }} }}
+.ikpi {{
+  background: linear-gradient(160deg, rgba(21,29,46,0.94), rgba(12,17,29,0.97));
+  border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px;
+}}
+.ikpi .lbl {{ font-size:10.5px; text-transform:uppercase; letter-spacing:0.06em; color:var(--muted); display:flex; justify-content:space-between; }}
+.ikpi .num {{ font-size:22px; font-weight:800; font-family:var(--mono); margin-top:2px; }}
+.search-bar {{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; }}
+.search-inp {{
+  flex: 1; min-width: 240px;
+  background: #090e19; color: #f8fafc;
+  border: 1px solid rgba(56,189,248,0.38); border-radius: 8px;
+  padding: 8px 12px; font-size: 13px; font-family: var(--mono); outline: none;
+}}
+.search-inp:focus {{ border-color: #22d3ee; box-shadow: 0 0 12px rgba(34,211,238,0.2); }}
+.lookup-out {{
+  margin-top: 10px;
+  display: none;
+  grid-template-columns: repeat(4, minmax(180px, 1fr));
+  gap: 8px;
+}}
+.lookup-out.show {{ display: grid; }}
+@media (max-width:960px) {{ .lookup-out.show {{ grid-template-columns: repeat(2, 1fr); }} }}
+.src-box {{
+  background: rgba(8, 12, 22, 0.9);
+  border: 1px solid rgba(148,163,184,0.18);
+  border-radius: 8px; padding: 9px 10px;
+  font-size: 11px; max-height: 155px; overflow-y: auto;
+}}
+.src-box h4 {{ font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: #7dd3fc; margin-bottom: 5px; }}
+.flow-dash {{ stroke-dasharray: 6 6; animation: dashMove 1.4s linear infinite; }}
+@keyframes dashMove {{ to {{ stroke-dashoffset: -24; }} }}
+.ioc-strip {{ display:flex; gap:7px; flex-wrap:wrap; margin-top: 8px; }}
+.ioc-chip {{
+  display:inline-flex; align-items:center; gap:6px;
+  padding: 4px 9px; border-radius: 7px;
+  background: rgba(15,23,42,0.85); border: 1px solid rgba(148,163,184,0.2);
+  font-family: var(--mono); font-size: 11px; color: #e2e8f0; cursor: pointer;
+}}
+.ioc-chip:hover {{ border-color: #22d3ee; color: #ffffff; }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="kpi-4">
+    <div class="ikpi"><div class="lbl"><span>Total Observables</span><span class="dot cyan"></span></div><div class="num" id="i-tot">—</div></div>
+    <div class="ikpi" style="border-color:rgba(251,113,133,0.45);"><div class="lbl"><span>Malicious</span><span class="dot rose"></span></div><div class="num" id="i-mal" style="color:#fda4af;">—</div></div>
+    <div class="ikpi" style="border-color:rgba(251,191,36,0.45);"><div class="lbl"><span>Suspicious</span><span class="dot amber"></span></div><div class="num" id="i-sus" style="color:#fde68a;">—</div></div>
+    <div class="ikpi" style="border-color:rgba(52,211,153,0.4);"><div class="lbl"><span>YARA + CTI Feeds</span><span class="dot green pulse"></span></div><div class="num" id="i-yara" style="color:#6ee7b7;">5,088</div></div>
+  </div>
+
+  <!-- Live Interactive IOC / CVE Threat-Intel Enrichment Engine -->
+  <div class="panel">
+    <div class="panel-hdr">
+      <div class="panel-title"><span class="dot violet pulse"></span>Live Multi-Source Threat-Intel Lookup — OpenCTI + ThreatFox + NVD CVE + Web</div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <a class="btn sm" href="https://cti.frenzel.lol/" target="_blank">OpenCTI Console ↗</a>
+        <button class="btn sm" onclick="loadIocs(true)">Refresh</button>
+      </div>
+    </div>
+
+    <div class="search-bar">
+      <input class="search-inp" id="ioc-q" placeholder="Enter IP, SHA256 hash, domain, CVE-2024-3094, or MITRE ID (e.g. T1558.003)…" onkeydown="if(event.key==='Enter') runLookup()" />
+      <button class="btn primary" id="ioc-btn" onclick="runLookup()">🔍 Enrich Live</button>
+      <button class="btn sm" onclick="quickLookup('CVE-2024-3094')">CVE-2024-3094</button>
+      <button class="btn sm" onclick="quickLookup('185.220.101.1')">185.220.101.1</button>
+      <button class="btn sm" onclick="quickLookup('T1558.003')">T1558.003</button>
+    </div>
+
+    <div class="lookup-out" id="lookup-out"></div>
+
+    <div style="margin-top:10px;">
+      <div style="font-size:10.5px;text-transform:uppercase;letter-spacing:0.05em;color:#94a3b8;">Recent Tracked Observables (click to enrich live):</div>
+      <div class="ioc-strip" id="ioc-strip"></div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+let tt = null;
+function showToast(m, err=false) {{
+  const t = $('toast'); t.textContent = m; t.className = 'toast show' + (err ? ' err' : '');
+  clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 5000);
+}}
+function quickLookup(val) {{ $('ioc-q').value = val; runLookup(); }}
+async function runLookup() {{
+  const q = ($('ioc-q').value || '').trim();
+  if (!q) return;
+  const btn = $('ioc-btn'); btn.disabled = true;
+  const out = $('lookup-out');
+  out.className = 'lookup-out show';
+  out.innerHTML = '<div class="src-box" style="grid-column:1/-1;color:#7dd3fc;">Querying OpenCTI GraphQL, ThreatFox, NVD CVE &amp; Web Intel in parallel…</div>';
+  try {{
+    const r = await fetch('/soc-portal-api/actions/ioc-lookup', {{
+      method: 'POST', headers: {{'Content-Type':'application/json'}},
+      body: JSON.stringify({{ query: q }}),
+    }});
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP '+r.status));
+    const octi = d.opencti || {{}};
+    const octiHits = (octi.observables||[]).length + (octi.indicators||[]).length + (octi.attack_patterns||[]).length;
+    const octiBody = octi.error ? `Error: ${{octi.error}}` : (octiHits ? [
+      ...(octi.observables||[]).map(x => `• [OBS] ${{x.observable_value}} (score=${{x.x_opencti_score||0}})`),
+      ...(octi.indicators||[]).map(x => `• [IND] ${{x.name}} (score=${{x.x_opencti_score||0}})`),
+      ...(octi.attack_patterns||[]).map(x => `• [${{x.id||'MITRE'}}] ${{x.name}}`),
+    ].join('<br/>') : 'No local OpenCTI hits for this indicator.');
+
+    const tf = d.threatfox || {{}};
+    const tfBody = tf.skipped ? 'Applies to IP / domain / hash.' : (tf.hits && tf.hits.length
+      ? tf.hits.map(h => `• <b>${{h.malware_printable||h.malware}}</b> (${{h.threat_type}}, conf=${{h.confidence_level}}%)`).join('<br/>')
+      : `Status: ${{tf.status || tf.note || 'no_result'}}`);
+
+    const nvd = d.nvd || {{}};
+    const nvdBody = nvd.skipped ? 'Include CVE-YYYY-NNNN to query NVD.' : (nvd.description
+      ? `<b>${{nvd.id}}</b> (${{(nvd.published||'').slice(0,10)}})<br/>${{nvd.description}}`
+      : (nvd.note || 'CVE not found in NVD.'));
+
+    const web = d.web || {{}};
+    const webBody = web.abstract ? `<b>${{web.heading || q}}</b><br/>${{web.abstract}}` : (web.note || 'No instant web abstract; pivot to Elastic or OpenCTI.');
+
+    out.innerHTML = `
+      <div class="src-box"><h4>OpenCTI GraphQL (${{octiHits}})</h4><div>${{octiBody}}</div></div>
+      <div class="src-box"><h4>ThreatFox C2 Intel</h4><div>${{tfBody}}</div></div>
+      <div class="src-box"><h4>NVD CVE Database</h4><div>${{nvdBody}}</div></div>
+      <div class="src-box"><h4>Internet Research</h4><div>${{webBody}}</div></div>`;
+  }} catch (e) {{
+    out.innerHTML = `<div class="src-box" style="grid-column:1/-1;color:#fda4af;">Lookup failed: ${{e.message}}</div>`;
+  }} finally {{ btn.disabled = false; }}
+}}
+async function loadIocs(force=false) {{
+  try {{
+    const r = await fetch('/soc-portal-api/soc-workbench/live' + (force ? '?force=1' : ''));
+    const d = await r.json();
+    const obs = d.observables || {{}};
+    const bv = obs.by_verdict || {{}};
+    $('i-tot').textContent = obs.total || 0;
+    $('i-mal').textContent = bv.malicious || 0;
+    $('i-sus').textContent = bv.suspicious || 0;
+    $('i-yara').textContent = (d.yara_rules || 5088).toLocaleString();
+    const rec = obs.recent || [];
+    $('ioc-strip').innerHTML = rec.length ? rec.map(o => {{
+      const dc = o.verdict === 'malicious' ? 'rose' : (o.verdict === 'suspicious' ? 'amber' : 'cyan');
+      return `<span class="ioc-chip" onclick='quickLookup(${{JSON.stringify(o.value||"")}})'><span class="dot ${{dc}}"></span>${{o.ioc_type}}: ${{o.value}}</span>`;
+    }}).join('') : '<span style="color:#94a3b8;font-size:11px;">No observables extracted yet.</span>';
+  }} catch (_) {{}}
+}}
+loadIocs();
+setInterval(() => loadIocs(false), 10000);
+</script>
+</body>
+</html>
+"""
+
+
+def render_playbooks_widget_html() -> str:
+    return rf"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Homelab SOC Playbooks & Automation Deck</title>
+<style>
+{_SHARED_CSS}
+.pb-grid {{
+  display: grid;
+  grid-template-columns: repeat(4, minmax(220px, 1fr));
+  gap: 10px;
+}}
+@media (max-width: 1060px) {{ .pb-grid {{ grid-template-columns: repeat(2, 1fr); }} }}
+@media (max-width: 600px) {{ .pb-grid {{ grid-template-columns: 1fr; }} }}
+.pb-card {{
+  background: linear-gradient(160deg, rgba(20,28,45,0.95), rgba(11,16,28,0.98));
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  transition: border-color 0.18s ease, transform 0.14s ease;
+}}
+.pb-card:hover {{ border-color: rgba(56,189,248,0.5); transform: translateY(-1px); }}
+.pb-card.featured {{
+  border-color: rgba(167,139,250,0.55);
+  background: linear-gradient(160deg, rgba(29,24,56,0.95), rgba(14,17,32,0.98));
+}}
+.pb-top {{ display:flex; align-items:center; justify-content:space-between; gap:6px; }}
+.pb-code {{ font-family:var(--mono); font-size:11px; font-weight:800; color:#7dd3fc; }}
+.pb-title {{ font-size:12.5px; font-weight:700; color:#f8fafc; line-height:1.3; }}
+.pb-desc {{ font-size:11px; color:#94a3b8; line-height:1.35; }}
+.pb-meta {{ display:flex; gap:6px; flex-wrap:wrap; font-family:var(--mono); font-size:10.5px; color:#cbd5e1; }}
+.pb-foot {{ display:flex; gap:6px; flex-wrap:wrap; padding-top:4px; border-top:1px solid rgba(148,163,184,0.12); }}
+
+.kql-bar {{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; }}
+.kql-inp {{
+  flex:1; min-width:260px;
+  background:#080c15; color:#67e8f9;
+  border:1px solid rgba(34,211,238,0.38); border-radius:8px;
+  padding:7px 11px; font-family:var(--mono); font-size:12px; outline:none;
+}}
+.kql-presets {{ display:flex; gap:6px; flex-wrap:wrap; margin-top:7px; }}
+.kql-out {{
+  margin-top:9px;
+  background:#070a12; border:1px solid rgba(148,163,184,0.16);
+  border-radius:8px; padding:8px 10px;
+  max-height:190px; overflow-y:auto;
+  font-family:var(--mono); font-size:11px;
+  display:none;
+}}
+.kql-out.show {{ display:block; }}
+.hit-line {{ padding:4px 0; border-bottom:1px solid rgba(148,163,184,0.09); color:#cbd5e1; }}
+.hit-line:last-child {{ border-bottom:none; }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <!-- 1. All 7 Live SOAR & AI Playbook Cards -->
+  <div class="panel">
+    <div class="panel-hdr">
+      <div class="panel-title"><span class="dot green pulse"></span>Active n8n SOAR &amp; AI Playbook Fleet — 1-Click Triggers &amp; Live Telemetry</div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <span class="badge green" id="p-runs">Loading runs…</span>
+        <a class="btn sm" href="https://n8n.frenzel.lol/" target="_blank">Open n8n Studio ↗</a>
+        <button class="btn sm" onclick="loadPlaybooks(true)">Refresh</button>
+      </div>
+    </div>
+    <div class="pb-grid" id="pb-grid">
+      <div style="color:#94a3b8">Loading active n8n playbooks…</div>
+    </div>
+  </div>
+
+  <!-- 2. Built-in Live Elastic KQL Drilldown Runner (n8n 03) -->
+  <div class="panel">
+    <div class="panel-hdr">
+      <div class="panel-title"><span class="dot cyan"></span>Live Elasticsearch KQL Hunt Runner (via n8n 03 · Logs to NocoBase)</div>
+      <span class="badge cyan" id="kql-meta">Ready</span>
+    </div>
+    <div class="kql-bar">
+      <input class="kql-inp" id="kql-q" value='host.name:win-dc01' onkeydown="if(event.key==='Enter') runKql()" />
+      <select class="sel" id="kql-tf">
+        <option value="now-1h">Last 1h</option>
+        <option value="now-24h" selected>Last 24h</option>
+        <option value="now-7d">Last 7d</option>
+      </select>
+      <button class="btn primary" id="kql-btn" onclick="runKql()">▶ Run Live ES Query</button>
+    </div>
+    <div class="kql-presets">
+      <button class="btn sm" onclick="setKql('host.name:win-dc01')">win-dc01</button>
+      <button class="btn sm" onclick="setKql('event.module:endpoint')">Elastic Defend EDR</button>
+      <button class="btn sm" onclick="setKql('event.dataset:suricata.eve')">Suricata IDS</button>
+      <button class="btn sm" onclick="setKql('event.dataset:soc.yara_hunt')">YARA Hunts</button>
+      <button class="btn sm" onclick="setKql('message:*Failed password* OR message:*sudo*')">Linux SSH/Sudo</button>
+    </div>
+    <div class="kql-out" id="kql-out"></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+let tt = null;
+function showToast(m, err=false) {{
+  const t = $('toast'); t.textContent = m; t.className = 'toast show' + (err ? ' err' : '');
+  clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 5000);
+}}
+const WF_META = {{
+  '01': {{ desc: 'Correlates Elastic/EDR/Suricata alerts by host::rule, resolves GRR ID & triggers T1 AI.', hook: '/soc-elastic-alert', action: 'sim' }},
+  '02': {{ desc: 'Sweeps 5,088 YARA-Forge rules + Feodo C2 & OpenPhish across all 4 SOC hosts.', hook: '/soc-yara-hunt', action: 'yara' }},
+  '03': {{ desc: 'Executes live Elasticsearch logs-* KQL hunts and logs summaries to NocoBase.', hook: '/soc-drilldown', action: 'kql' }},
+  '04': {{ desc: 'Syncs analyst alert acknowledgements & closures back to Kibana Detection Engine.', hook: '/soc-elastic-ack', action: null }},
+  '05': {{ desc: 'Interactive n8n AI Chat Agent wired to DeepSeek V4.1 Flash + DiodeMCP + NocoBase MCP.', hook: 'Chat Trigger', action: null }},
+  '06': {{ desc: 'Routes all 1-click NocoBase buttons (GRR, OpenCTI, Kibana, approval-gated Airgap).', hook: '/soc-adaptive-response', action: 'purple' }},
+  '07': {{ desc: 'Autonomous Tier-1 AI Agent (DeepSeek V4.1 Flash) with Elastic, EDR, OpenCTI & Web tools.', hook: '/soc-ai-triage', action: 'sim', featured: true }},
+}};
+
+async function triggerBtn(kind, btn) {{
+  btn.disabled = true;
+  try {{
+    if (kind === 'sim') {{
+      const r = await fetch('/soc-portal-api/actions/simulate-t1-alert', {{ method:'POST', headers:{{'Content-Type':'application/json'}}, body: JSON.stringify({{scenario:'kerberoast'}}) }});
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.error || 'Failed');
+      showToast(`Triggered 01 -> 07 pipeline (Case ${{d.case_key}})!`);
+    }} else if (kind === 'yara') {{
+      const r = await fetch('/soc-portal-api/actions/yara-hunt', {{ method:'POST', headers:{{'Content-Type':'application/json'}}, body: '{{}}' }});
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.error || 'Failed');
+      showToast('Triggered Daily YARA & IOC Hunt (5,088 rules)!');
+    }} else if (kind === 'purple') {{
+      const r = await fetch('/soc-portal-api/actions/purple-run', {{ method:'POST', headers:{{'Content-Type':'application/json'}}, body: JSON.stringify({{campaign_id:'quick_smoke'}}) }});
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.error || 'Failed');
+      showToast('Launched PurpleForge quick_smoke verification!');
+    }} else if (kind === 'kql') {{
+      $('kql-q').focus();
+      runKql();
+    }}
+    setTimeout(() => loadPlaybooks(true), 1200);
+  }} catch (e) {{ showToast('Error: '+e.message, true); }}
+  finally {{ btn.disabled = false; }}
+}}
+
+function setKql(q) {{ $('kql-q').value = q; runKql(); }}
+async function runKql() {{
+  const q = ($('kql-q').value || '*').trim();
+  const tf = $('kql-tf').value;
+  const btn = $('kql-btn'); btn.disabled = true;
+  const out = $('kql-out'); out.className = 'kql-out show';
+  out.innerHTML = '<div style="color:#7dd3fc;">Querying Elasticsearch logs-* via n8n 03…</div>';
+  try {{
+    const r = await fetch('/soc-portal-api/actions/drilldown-run', {{
+      method:'POST', headers:{{'Content-Type':'application/json'}},
+      body: JSON.stringify({{ query: q, timeframe: tf, size: 12 }}),
+    }});
+    const d = await r.json();
+    if (!r.ok || d.ok === false) throw new Error(d.error || ('HTTP '+r.status));
+    $('kql-meta').textContent = `${{d.total ?? 0}} hits · ${{d.duration_ms ?? 0}}ms`;
+    const hits = d.hits || [];
+    out.innerHTML = hits.length ? hits.map(h => `
+      <div class="hit-line">
+        <span style="color:#67e8f9;">${{(h.timestamp||'').replace('T',' ').slice(0,19)}}</span>
+        <span class="badge" style="margin:0 5px;">${{h.host || '—'}}</span>
+        <span style="color:#a78bfa;">${{h.dataset || h.index || ''}}</span>
+        <span style="color:#cbd5e1;margin-left:6px;">${{(h.message||'').slice(0,160)}}</span>
+      </div>`).join('') : '<div style="color:#94a3b8;">0 hits in selected timeframe.</div>';
+  }} catch (e) {{
+    out.innerHTML = `<div style="color:#fda4af;">Query failed: ${{e.message}}</div>`;
+  }} finally {{ btn.disabled = false; }}
+}}
+
+async function loadPlaybooks(force=false) {{
+  try {{
+    const r = await fetch('/soc-portal-api/soc-workbench/live' + (force ? '?force=1' : ''));
+    const d = await r.json();
+    const n8n = d.n8n || {{}};
+    const rbs = n8n.run_by_status || {{}};
+    $('p-runs').textContent = `${{n8n.active_count||0}}/${{n8n.total_count||7}} Active · ${{n8n.total_runs||0}} Runs (${{rbs.success||0}} ok / ${{rbs.error||0}} err)`;
+    const stats = n8n.run_stats || {{}};
+    const wfs = n8n.workflows || [];
+    $('pb-grid').innerHTML = wfs.map(w => {{
+      const code = String(w.name || '').split(' ')[0];
+      const meta = WF_META[code] || {{ desc: 'Automated Homelab SOC workflow', hook: 'webhook', action: null }};
+      const st = stats[code] || {{ count: 0, success: 0, error: 0, avg_ms: 0 }};
+      const actBtn = meta.action === 'sim'
+        ? `<button class="btn sm primary" onclick="triggerBtn('sim',this)">⚡ Run Demo</button>`
+        : meta.action === 'yara'
+        ? `<button class="btn sm emerald" onclick="triggerBtn('yara',this)">🧬 Run Hunt</button>`
+        : meta.action === 'purple'
+        ? `<button class="btn sm primary" onclick="triggerBtn('purple',this)">🟣 Purple Smoke</button>`
+        : meta.action === 'kql'
+        ? `<button class="btn sm primary" onclick="triggerBtn('kql',this)">▶ Run KQL</button>`
+        : '';
+      return `
+        <div class="pb-card ${{meta.featured ? 'featured' : ''}}">
+          <div>
+            <div class="pb-top">
+              <span class="pb-code">WF-${{code}} · ${{meta.hook}}</span>
+              <span class="badge ${{w.active ? 'green' : 'amber'}}"><span class="dot ${{w.active ? 'green' : 'amber'}}"></span>${{w.active ? 'ACTIVE' : 'PAUSED'}}</span>
+            </div>
+            <div class="pb-title" style="margin-top:5px;">${{String(w.name||'').replace(/^\\d+\\s*-\\s*/,'')}}</div>
+            <div class="pb-desc" style="margin-top:4px;">${{meta.desc}}</div>
+          </div>
+          <div>
+            <div class="pb-meta" style="margin-bottom:7px;">
+              <span>Runs: <b>${{st.count}}</b></span>
+              <span>Avg: <b>${{st.avg_ms}}ms</b></span>
+              ${{st.error ? `<span style="color:#fda4af;">Err: ${{st.error}}</span>` : `<span style="color:#6ee7b7;">100% healthy</span>`}}
+            </div>
+            <div class="pb-foot">
+              ${{actBtn}}
+              <a class="btn sm" href="https://n8n.frenzel.lol/workflow/${{w.id}}" target="_blank">Edit in n8n ↗</a>
+            </div>
+          </div>
+        </div>`;
+    }}).join('');
+  }} catch (_) {{}}
+}}
+loadPlaybooks();
+setInterval(() => loadPlaybooks(false), 8000);
+</script>
+</body>
+</html>
+"""
