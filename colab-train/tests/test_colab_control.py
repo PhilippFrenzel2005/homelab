@@ -150,3 +150,17 @@ def test_assign_runtime_412_and_stop_event(tmp_path: Path) -> None:
     ev.set()
     with pytest.raises(RuntimeError, match="Stopped by user"):
         cp.assign_runtime("ai-x", "A100", stop_event=ev)
+
+
+def test_resolve_hf_token_precedence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from colab_train.models.model_hub import resolve_hf_token
+
+    tf = tmp_path / "hf_token"
+    tf.write_text("hf_from_file\n", encoding="utf-8")
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.delenv("HUGGING_FACE_HUB_TOKEN", raising=False)
+
+    assert resolve_hf_token("", token_path=tf) == "hf_from_file"
+    monkeypatch.setenv("HF_TOKEN", "hf_from_env")
+    assert resolve_hf_token("", token_path=tf) == "hf_from_env"
+    assert resolve_hf_token("hf_explicit", token_path=tf) == "hf_explicit"

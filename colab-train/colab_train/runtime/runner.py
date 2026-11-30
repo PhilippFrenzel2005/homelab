@@ -16,7 +16,12 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from colab_train.models.model_hub import DEFAULT_RCLONE_CONF, DEFAULT_RCLONE_REMOTE, sanitize_model_name
+from colab_train.models.model_hub import (
+    DEFAULT_RCLONE_CONF,
+    DEFAULT_RCLONE_REMOTE,
+    resolve_hf_token,
+    sanitize_model_name,
+)
 from colab_train.models.presets import PRESET_BY_ID, generate_llm_training_script
 from colab_train.runtime.colab_client import HARDWARE_BY_ID, ColabClient, normalize_hardware
 from colab_train.runtime.colab_control import ColabControlPlane
@@ -1524,6 +1529,9 @@ print(tok.decode(out[0][inputs.input_ids.shape[1]:], skip_special_tokens=True))
 
             script_args = shlex.split(str(cfg.get("script_args") or ""))
             extra_env = {str(k): str(v) for k, v in (cfg.get("env") or {}).items() if str(k).strip()}
+            default_hf_tok = resolve_hf_token()
+            if default_hf_tok and "HF_TOKEN" not in extra_env:
+                extra_env["HF_TOKEN"] = default_hf_tok
             if loaded_model_dir:
                 extra_env["CTRAIN_MODEL_DIR"] = loaded_model_dir
                 extra_env["CTRAIN_MODEL_NAME"] = Path(loaded_model_dir).name

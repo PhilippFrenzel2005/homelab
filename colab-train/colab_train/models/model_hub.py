@@ -22,6 +22,25 @@ DEFAULT_AI_MODELS_DIR = Path(os.environ.get("COLAB_TRAIN_AI_MODELS_DIR", "/srv/a
 DEFAULT_RCLONE_CONF = Path(os.environ.get("COLAB_TRAIN_RCLONE_CONF", "/root/.config/rclone/rclone.conf"))
 DEFAULT_RCLONE_REMOTE = os.environ.get("COLAB_TRAIN_AI_MODELS_REMOTE", "gdrive:AI-Models").rstrip("/")
 DEFAULT_RCLONE_SSH_HOST = os.environ.get("COLAB_TRAIN_RCLONE_SSH_HOST", "").strip()
+DEFAULT_HF_TOKEN_PATH = Path(os.environ.get("COLAB_TRAIN_HF_TOKEN_PATH", "/etc/colab-train/hf_token"))
+
+
+def resolve_hf_token(explicit: str = "", *, token_path: Path | None = None) -> str:
+    """Resolve HF token from explicit value, HF_TOKEN env var, or /etc/colab-train/hf_token."""
+    if explicit and explicit.strip():
+        return explicit.strip()
+    env_tok = os.environ.get("HF_TOKEN", "").strip() or os.environ.get("HUGGING_FACE_HUB_TOKEN", "").strip()
+    if env_tok:
+        return env_tok
+    path = token_path or DEFAULT_HF_TOKEN_PATH
+    try:
+        if path.is_file():
+            val = path.read_text(encoding="utf-8").strip()
+            if val:
+                return val
+    except OSError:
+        pass
+    return ""
 
 _SAFE_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _SAFE_HF_REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -145,7 +164,8 @@ _LINK_NEXT_RE = re.compile(r'<([^>]+)>;\s*rel="next"')
 def fetch_hf_repo_files(repo_id: str, hf_token: str = "", revision: str = "main") -> list[dict[str, Any]]:
     """Query HuggingFace Hub API for all files & sizes in a model repository (following pagination)."""
     repo = validate_hf_repo(repo_id)
-    headers = {"Authorization": f"Bearer {hf_token}"} if hf_token else {}
+    tok = resolve_hf_token(hf_token)
+    headers = {"Authorization": f"Bearer {tok}"} if tok else {}
     next_url: str | None = f"https://huggingface.co/api/models/{repo}/tree/{revision}?recursive=true"
     items: list[dict[str, Any]] = []
     with httpx.Client(timeout=30.0, follow_redirects=True) as client:
@@ -183,13 +203,14 @@ def stream_hf_repo_to_drive(
     """Stream every file in a HuggingFace repo directly into Google Drive AI-Models via `rclone rcat` (0 local disk)."""
     repo = validate_hf_repo(repo_id)
     folder = sanitize_model_name(target_name or repo.split("/")[-1])
-    files = fetch_hf_repo_files(repo, hf_token=hf_token, revision=revision)
+    tok = resolve_hf_token(hf_token)
+    files = fetch_hf_repo_files(repo, hf_token=tok, revision=revision)
     if not files:
         raise RuntimeError(f"No downloadable files found in HuggingFace repo {repo}")
 
     total_bytes = sum(f["size"] for f in files)
     done_bytes = 0
-    headers = {"Authorization": f"Bearer {hf_token}"} if hf_token else {}
+    headers = {"Authorization": f"Bearer {tok}"} if tok else {}
     ssh_host = DEFAULT_RCLONE_SSH_HOST
 
     if progress_cb:
