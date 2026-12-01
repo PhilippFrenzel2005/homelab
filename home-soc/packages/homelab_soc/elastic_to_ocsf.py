@@ -34,6 +34,9 @@ TARGET_INDICES = (
     "logs-system.security-*,"
     "logs-system.system-*,"
     "logs-windows.sysmon_operational-*,"
+    "logs-windows.powershell_operational-*,"
+    "logs-winlog.winlog-*,"
+    "logs-tetragon.events-*,"
     "logs-soc.yara_hunt-*"
 )
 

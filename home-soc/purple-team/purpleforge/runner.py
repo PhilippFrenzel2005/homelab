@@ -26,7 +26,11 @@ from purpleforge.contracts import (
     PurpleStepResult,
     PurpleTechniqueSpec,
 )
-from purpleforge.scorer import load_recent_purple_runs, verify_step_detections
+from purpleforge.scorer import (
+    build_arkime_pcap_url,
+    load_recent_purple_runs,
+    verify_step_detections,
+)
 
 ENV_PATH = Path("/srv/soc/.env")
 DEFAULT_RUNS_JSONL = Path("/srv/soc/data/purple-runs.jsonl")
@@ -244,6 +248,8 @@ def run_purple_campaign(
                 name=s.name,
                 target_host=s.target_host,
                 status="pending",
+                why_it_works=s.why_it_works,
+                detection_hint=s.detection_hint,
             )
             for s in specs
         ],
@@ -274,6 +280,7 @@ def run_purple_campaign(
                 step_res.status = "running"
                 t0 = datetime.now(UTC)
                 step_res.started_at = t0.isoformat()
+                step_res.arkime_pcap_url = build_arkime_pcap_url(spec.target_host, t0)
                 if on_progress:
                     on_progress(run)
 

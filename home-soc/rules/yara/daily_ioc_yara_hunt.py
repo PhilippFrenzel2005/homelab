@@ -395,7 +395,7 @@ def _sync_iocs_to_nocobase(
     existing: set[tuple[str, str]] = set()
     try:
         req = urllib.request.Request(
-            "http://127.0.0.1:13000/api/soc_observables:list?pageSize=500&fields[]=ioc_type&fields[]=value",
+            "http://127.0.0.1:8449/api/soc_observables:list?pageSize=500&fields[]=ioc_type&fields[]=value",
             headers=headers,
             method="GET",
         )
@@ -490,7 +490,7 @@ def _sync_iocs_to_nocobase(
     created = 0
     for item in to_create:
         req = urllib.request.Request(
-            "http://127.0.0.1:13000/api/soc_observables:create",
+            "http://127.0.0.1:8449/api/soc_observables:create",
             data=json.dumps(item).encode("utf-8"),
             headers=headers,
             method="POST",

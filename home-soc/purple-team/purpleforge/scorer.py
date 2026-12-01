@@ -4,12 +4,30 @@ from __future__ import annotations
 
 import json
 import time
+import urllib.parse
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
 
 from purpleforge.contracts import PurpleStepResult, PurpleTechniqueSpec
+
+HOST_IP_MAP: dict[str, str] = {
+    "win-dc01": "10.66.66.10",
+    "win-ws01": "10.66.66.11",
+    "lin-srv01": "10.66.66.12",
+    "purple-01": "10.66.66.50",
+}
+
+
+def build_arkime_pcap_url(target_host: str, t0: datetime, window_sec: int = 120) -> str:
+    """Build a 1-click Arkime PCAP session pivot URL scoped to the step host and UTC window."""
+    ip = HOST_IP_MAP.get(target_host.lower(), "")
+    start_s = int((t0 - timedelta(seconds=10)).timestamp())
+    stop_s = int((t0 + timedelta(seconds=window_sec)).timestamp())
+    expr = f"ip=={ip}" if ip else ""
+    params = urllib.parse.urlencode({"expression": expr, "startTime": start_s, "stopTime": stop_s})
+    return f"https://pcap.frenzel.lol/sessions?{params}"
 
 
 def _iso_minus(dt: datetime, seconds: int) -> str:
@@ -110,15 +128,17 @@ def query_elastic_alerts(
     spec: PurpleTechniqueSpec,
     t0: datetime,
 ) -> tuple[int, str | None, list[str], str]:
-    """Query Elasticsearch `.alerts-security.alerts-default` for matching SIEM alerts since t0."""
-    since = _iso_minus(t0, 1)
+    """Query Elasticsearch `.alerts-security.alerts-default` for step-isolated SIEM alerts since t0."""
+    since = t0.astimezone(UTC).isoformat()
     body = {
-        "size": 25,
+        "size": 30,
         "sort": [{"@timestamp": {"order": "asc"}}],
         "query": {"range": {"@timestamp": {"gte": since}}},
         "_source": [
             "@timestamp",
             "host.name",
+            "source.ip",
+            "destination.ip",
             "kibana.alert.rule.name",
             "kibana.alert.url",
             "suricata.eve.alert.signature",
@@ -142,6 +162,7 @@ def query_elastic_alerts(
     matched_rules: list[str] = []
     first_url = ""
     needles = [s.lower() for s in spec.expected_rule_substrings]
+    target_ip = HOST_IP_MAP.get(spec.target_host.lower(), "")
 
     for h in (data.get("hits") or {}).get("hits") or []:
         src = h.get("_source") or {}
@@ -152,6 +173,15 @@ def query_elastic_alerts(
         suri_alert = ((src.get("suricata") or {}).get("eve") or {}).get("alert") or {}
         sig_id = suri_alert.get("signature_id")
         sig_name = str(suri_alert.get("signature") or "")
+
+        # Cross-step isolation: ensure alert host or src/dst IP aligns with current step target
+        alert_host = str((src.get("host") or {}).get("name") or "").split(".")[0].lower()
+        src_ip = str((src.get("source") or {}).get("ip") or "")
+        dst_ip = str((src.get("destination") or {}).get("ip") or "")
+        if alert_host and alert_host != "br-soc-range" and alert_host != spec.target_host.lower():
+            continue
+        if alert_host == "br-soc-range" and target_ip and target_ip not in (src_ip, dst_ip):
+            continue
 
         is_rule_match = any(n in rname.lower() or n in sig_name.lower() for n in needles)
         is_sid_match = bool(spec.expected_suricata_sids and sig_id in spec.expected_suricata_sids)
@@ -250,9 +280,11 @@ def score_step_layers(
     if kibana_url and not result.kibana_alert_url:
         result.kibana_alert_url = kibana_url
 
-    if result.siem_alert_hits > 0 or result.suricata_hits > 0 or result.bus_verdict_hits > 0:
+    if result.siem_alert_hits > 0 or result.bus_verdict_hits > 0:
         result.status = "detected"
-        # If Suricata detected in real-time before Kibana scheduler ticked, record sub-second/real latency
+    elif result.suricata_hits > 0:
+        # Honest separation: network IDS saw it, but host/SIEM behavioral rule did not fire yet
+        result.status = "detected_network_only"
         if result.siem_mttd_sec is None and result.telemetry_mttd_sec is not None:
             result.siem_mttd_sec = result.telemetry_mttd_sec
     elif result.telemetry_hits > 0:

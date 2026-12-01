@@ -37,6 +37,22 @@ def _load_soc_widgets():
         return mod
 
 
+def _load_workbench_db():
+    try:
+        from . import workbench_db  # type: ignore[import-not-found]
+        return workbench_db
+    except ImportError:
+        db_path = Path(__file__).resolve().parent / "workbench_db.py"
+        if not db_path.is_file():
+            return None
+        spec = importlib.util.spec_from_file_location("workbench_db", db_path)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+
+_WB_DB = _load_workbench_db()
 _SOC_WIDGETS = _load_soc_widgets()
 render_ops_desk_html = _SOC_WIDGETS.render_ops_desk_html
 render_pipeline_widget_html = _SOC_WIDGETS.render_pipeline_widget_html
@@ -52,7 +68,11 @@ GRR_PUBLIC_URL = os.environ.get("SOC_GRR_PUBLIC_URL", "https://grr.frenzel.lol")
 RANGECTL_BIN = "/root/homelab/home-soc/.venv/bin/rangectl"
 PURPLE_BIN = "/root/homelab/home-soc/.venv/bin/soc-purple"
 PURPLE_RUNS_JSONL = Path("/srv/soc/data/purple-runs.jsonl")
-SIGMA_DIR = Path("/root/homelab/home-soc/rules/sigma")
+SIGMA_DIR = (
+    Path("/root/soc-detections/sigma")
+    if Path("/root/soc-detections/sigma").is_dir()
+    else Path("/root/homelab/home-soc/rules/sigma")
+)
 GDRIVE_HUNT_DIR = Path("/srv/gdrive/hunt-reports")
 COLAB_TRAIN_TOKEN_PATH = Path("/etc/colab-train/token")
 
@@ -71,6 +91,11 @@ ALLOWED_PURPLE_CAMPAIGNS: dict[str, dict[str, str]] = {
         "id": "linux_ebpf_exfil",
         "name": "Linux Exfil & Persistence (2 Techniques)",
         "desc": "Linux .env Exfil Canary + Cron Persistence Canary on lin-srv01",
+    },
+    "windows_behavioral": {
+        "id": "windows_behavioral",
+        "name": "Windows & AD Behavioral Suite (6 Techniques)",
+        "desc": "AD LDAP, AD CS ESC8, Kerberos, WinRM, SMB Admin Share, WinRM/PCAP Canary",
     },
     "full_soc_validation": {
         "id": "full_soc_validation",
@@ -296,23 +321,15 @@ def _check_elastic(env: dict[str, str]) -> dict[str, Any]:
 
 
 def _check_nocobase(env: dict[str, str]) -> dict[str, Any]:
+    if _WB_DB is not None:
+        counts = _WB_DB.get_workbench_counts()
+        if counts.get("ok"):
+            return counts
     out: dict[str, Any] = {"ok": False, "cases_count": 0, "alerts_count": 0, "runs_count": 0}
     code, body = _http_get("http://127.0.0.1:13000/api/app:getInfo", timeout=2.5)
     if code != 200 or '"version"' not in body:
         return out
     out["ok"] = True
-    api_key = env.get("NOCOBASE_API_KEY", "")
-    if not api_key:
-        return out
-    headers = {"Authorization": f"Bearer {api_key}", "X-Role": "root"}
-    for key, col in (("cases_count", "soc_cases"), ("alerts_count", "soc_alerts"), ("runs_count", "soc_automation_runs")):
-        req = urllib.request.Request(f"http://127.0.0.1:13000/api/{col}:list?pageSize=1", headers=headers, method="GET")
-        try:
-            with urllib.request.urlopen(req, timeout=2.5) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                out[key] = int((data.get("meta") or {}).get("count", 0))
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError, TypeError):
-            pass
     return out
 
 
@@ -413,7 +430,28 @@ def _check_arkime() -> dict[str, Any]:
         timeout=2.5,
         headers={"Remote-User": "philipp"},
     )
-    return {"ok": code in (200, 302)}
+    viewer_ok = code in (200, 302)
+    capture_ok = False
+    try:
+        proc = subprocess.run(
+            [
+                "ssh",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=2",
+                "root@192.168.178.130",
+                "systemctl is-active arkimecapture.service",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=3.5,
+            check=False,
+        )
+        capture_ok = proc.returncode == 0 and proc.stdout.strip() == "active"
+    except (subprocess.SubprocessError, OSError):
+        capture_ok = False
+    return {"ok": viewer_ok and capture_ok, "viewer_ok": viewer_ok, "capture_ok": capture_ok}
 
 
 def _check_opencti() -> dict[str, Any]:
@@ -892,9 +930,11 @@ def build_mitre_coverage(
             v_tested = ""
             if val:
                 raw_st = str(val.get("status") or "")
-                if raw_st == "detected":
+                if raw_st in ("detected", "detected_full"):
                     v_status = "verified"
                     verified_count += 1
+                elif raw_st == "detected_network_only":
+                    v_status = "network_only"
                 elif raw_st == "telemetry_only":
                     v_status = "telemetry_only"
                 elif raw_st == "missed":
@@ -927,18 +967,55 @@ def build_mitre_coverage(
     }
 
 
+def _load_purple_runs_from_clickhouse(limit: int = 12) -> list[dict[str, Any]]:
+    env = _load_env()
+    pw = env.get("CLICKHOUSE_WRITER_PASSWORD") or os.environ.get("CLICKHOUSE_WRITER_PASSWORD", "")
+    if not pw:
+        return []
+    auth = base64.b64encode(f"soc_writer:{pw}".encode("utf-8")).decode("ascii")
+    sql = f"SELECT summary_json FROM soc.purple_runs ORDER BY recorded_dt DESC LIMIT {int(limit)} FORMAT TSVRaw"
+    req = urllib.request.Request(
+        "http://192.168.178.130:8123/",
+        data=sql.encode("utf-8"),
+        headers={"Authorization": f"Basic {auth}"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=3.0) as resp:
+            raw = resp.read().decode("utf-8", errors="ignore")
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return []
+    out: list[dict[str, Any]] = []
+    for ln in raw.splitlines():
+        ln = ln.strip()
+        if not ln:
+            continue
+        try:
+            out.append(json.loads(ln))
+        except ValueError:
+            continue
+    return out
+
+
 def _fetch_purple_ops() -> dict[str, Any]:
-    runs: list[dict[str, Any]] = []
+    runs: list[dict[str, Any]] = _load_purple_runs_from_clickhouse(limit=12)
+    seen_ids = {str(r.get("run_id") or "") for r in runs}
     try:
         if PURPLE_RUNS_JSONL.exists():
             lines = [ln.strip() for ln in PURPLE_RUNS_JSONL.read_text(encoding="utf-8").splitlines() if ln.strip()]
             for ln in reversed(lines[-12:]):
                 try:
-                    runs.append(json.loads(ln))
+                    item = json.loads(ln)
+                    rid = str(item.get("run_id") or "")
+                    if rid and rid not in seen_ids:
+                        runs.append(item)
+                        seen_ids.add(rid)
                 except ValueError:
                     continue
     except OSError:
-        runs = []
+        pass
+    runs.sort(key=lambda r: str(r.get("started_at") or ""), reverse=True)
+    runs = runs[:12]
 
     verified_techniques: dict[str, dict[str, Any]] = {}
     for r in reversed(runs):
@@ -2254,10 +2331,74 @@ class PortalHandler(BaseHTTPRequestHandler):
     def _is_authelia_philipp(self) -> bool:
         return (self.headers.get("Remote-User") or "").strip().lower() == "philipp"
 
+    def _is_internal_or_api_key(self) -> bool:
+        if self._is_authelia_philipp():
+            return True
+        client_ip = (self.client_address[0] if self.client_address else "")
+        env = _load_env()
+        auth_hdr = (self.headers.get("Authorization") or "").strip()
+        expected_key = env.get("NOCOBASE_API_KEY", "")
+        if expected_key and auth_hdr == f"Bearer {expected_key}":
+            return True
+        return client_ip in ("127.0.0.1", "::1") or client_ip.startswith("172.26.")
+
+    def _try_nocobase_compat(self, method: str) -> bool:
+        """Handle NocoBase-compatible `/api/<collection>:<action>` routes via direct PostgreSQL."""
+        path = self.path.split("?", 1)[0]
+        if _WB_DB is None or not path.startswith("/api/soc_") or ":" not in path:
+            return False
+        rest = path[len("/api/"):]
+        collection, action = rest.split(":", 1)
+        if collection not in _WB_DB.ALLOWED_COLLECTIONS:
+            return False
+        if not self._is_internal_or_api_key():
+            self._send_json(403, {"errors": [{"message": "Unauthorized"}]})
+            return True
+        qs = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+        body = self._read_json_body(max_bytes=524288) if method in ("POST", "PUT", "PATCH") else None
+        status, res = _WB_DB.handle_nocobase_compat(
+            method=method,
+            collection=collection,
+            action=action,
+            query=qs,
+            body=body,
+        )
+        if method in ("POST", "PUT", "PATCH", "DELETE") and status < 400:
+            invalidate_caches()
+        self._send_json(status, res)
+        return True
+
+    def do_PUT(self) -> None:
+        if self._try_nocobase_compat("PUT"):
+            return
+        self.send_response(404)
+        self.end_headers()
+
+    def do_PATCH(self) -> None:
+        if self._try_nocobase_compat("PATCH"):
+            return
+        self.send_response(404)
+        self.end_headers()
+
+    def do_DELETE(self) -> None:
+        if self._try_nocobase_compat("DELETE"):
+            return
+        self.send_response(404)
+        self.end_headers()
+
     def do_GET(self) -> None:
+        if self._try_nocobase_compat("GET"):
+            return
         path = self.path.split("?", 1)[0]
         qs = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
         force = (qs.get("force") or [""])[0] == "1"
+
+        if path == "/api/wb/desk":
+            if _WB_DB is None:
+                self._send_json(503, {"ok": False, "error": "workbench_db unavailable"})
+                return
+            self._send_json(200, _WB_DB.get_workbench_desk_data())
+            return
 
         if path in ("/api/status", "/healthz"):
             self._send_json(200, get_cached_status(force=force))
@@ -2639,7 +2780,298 @@ class PortalHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self) -> None:
+        if self._try_nocobase_compat("POST"):
+            return
         path = self.path.split("?", 1)[0]
+
+        if path == "/api/dac/deploys":
+            if not self._is_internal_or_api_key():
+                self._send_json(403, {"ok": False, "error": "Unauthorized"})
+                return
+            body = self._read_json_body(max_bytes=262144) or {}
+            rec = _WB_DB.record_dac_deploy(body) if _WB_DB else {}
+            invalidate_caches()
+            self._send_json(200, {"ok": True, "deploy": rec})
+            return
+
+        if path == "/api/wb/alerts/update":
+            if not self._is_authelia_philipp():
+                self._send_json(403, {"ok": False, "error": "Authelia SSO required"})
+                return
+            body = self._read_json_body() or {}
+            aid = body.get("id")
+            if not aid or _WB_DB is None:
+                self._send_json(400, {"ok": False, "error": "Missing alert id"})
+                return
+            patch = {k: v for k, v in body.items() if k in ("status", "ai_verdict", "severity", "case_id")}
+            st, res = _WB_DB.handle_nocobase_compat(
+                method="POST", collection="soc_alerts", action="update",
+                query={"filterByTk": [str(aid)]}, body=patch,
+            )
+            if body.get("sync_elastic") and st == 200:
+                alert_row = res.get("data") or {}
+                proxy_n8n_webhook("soc-elastic-ack", {
+                    "alert_id": aid,
+                    "elastic_alert_id": alert_row.get("alert_uuid") or "",
+                    "status": patch.get("status") or "acknowledged",
+                }, timeout=12.0)
+            invalidate_caches()
+            self._send_json(st, {"ok": st == 200, "alert": res.get("data")})
+            return
+
+        if path == "/api/wb/cases/create":
+            if not self._is_authelia_philipp():
+                self._send_json(403, {"ok": False, "error": "Authelia SSO required"})
+                return
+            body = self._read_json_body() or {}
+            if _WB_DB is None:
+                self._send_json(503, {"ok": False, "error": "DB unavailable"})
+                return
+            now_iso = datetime.now(UTC).isoformat()
+            payload = {
+                "case_key": body.get("case_key") or f"SOC-{int(time.time()) % 100000}",
+                "title": body.get("title") or "Untitled Investigation",
+                "priority": body.get("priority") or "high",
+                "status": body.get("status") or "in_progress",
+                "owner": body.get("owner") or "Philipp",
+                "host_name": body.get("host_name") or "",
+                "summary": body.get("summary") or "",
+                "mitre_techniques": body.get("mitre_techniques") or "",
+                "opened_at": now_iso,
+            }
+            st, res = _WB_DB.handle_nocobase_compat(
+                method="POST", collection="soc_cases", action="create", query={}, body=payload,
+            )
+            if st == 200 and body.get("alert_id") and isinstance(res.get("data"), dict):
+                _WB_DB.handle_nocobase_compat(
+                    method="POST", collection="soc_alerts", action="update",
+                    query={"filterByTk": [str(body["alert_id"])]},
+                    body={"case_id": res["data"].get("id"), "status": "investigating"},
+                )
+            invalidate_caches()
+            self._send_json(st, {"ok": st == 200, "case": res.get("data")})
+            return
+
+        if path == "/api/wb/cases/update":
+            if not self._is_authelia_philipp():
+                self._send_json(403, {"ok": False, "error": "Authelia SSO required"})
+                return
+            body = self._read_json_body() or {}
+            cid = body.get("id")
+            if not cid or _WB_DB is None:
+                self._send_json(400, {"ok": False, "error": "Missing case id"})
+                return
+            patch = {k: v for k, v in body.items() if k in ("status", "priority", "owner", "summary", "remediation")}
+            if patch.get("status") == "closed":
+                patch["closed_at"] = datetime.now(UTC).isoformat()
+            st, res = _WB_DB.handle_nocobase_compat(
+                method="POST", collection="soc_cases", action="update",
+                query={"filterByTk": [str(cid)]}, body=patch,
+            )
+            invalidate_caches()
+            self._send_json(st, {"ok": st == 200, "case": res.get("data")})
+            return
+
+        if path == "/api/wb/cases/note":
+            if not self._is_authelia_philipp():
+                self._send_json(403, {"ok": False, "error": "Authelia SSO required"})
+                return
+            body = self._read_json_body() or {}
+            if not body.get("case_id") or not body.get("body") or _WB_DB is None:
+                self._send_json(400, {"ok": False, "error": "case_id and body required"})
+                return
+            st, res = _WB_DB.handle_nocobase_compat(
+                method="POST", collection="soc_case_notes", action="create", query={},
+                body={
+                    "case_id": int(body["case_id"]),
+                    "author": "Philipp",
+                    "note_type": body.get("note_type") or "analyst",
+                    "body": str(body["body"]),
+                    "noted_at": datetime.now(UTC).isoformat(),
+                },
+            )
+            invalidate_caches()
+            self._send_json(st, {"ok": st == 200, "note": res.get("data")})
+            return
+
+        if path == "/api/wb/ai/triage":
+            if not self._is_authelia_philipp():
+                self._send_json(403, {"ok": False, "error": "Authelia SSO required"})
+                return
+            body = self._read_json_body() or {}
+            st, res = proxy_n8n_webhook("soc-ai-triage", body, timeout=60.0)
+            if _WB_DB is not None:
+                _WB_DB.log_ai_job("t1-triage", json.dumps(body)[:1000], json.dumps(res)[:4000], "completed" if st == 200 else "error")
+            invalidate_caches()
+            self._send_json(st, res)
+            return
+
+        if path == "/api/wb/ai/chat":
+            if not self._is_authelia_philipp():
+                self._send_json(403, {"ok": False, "error": "Authelia SSO required"})
+                return
+            body = self._read_json_body() or {}
+            prompt = str(body.get("prompt") or "").strip()
+            if not prompt:
+                self._send_json(400, {"ok": False, "error": "prompt required"})
+                return
+            env = _load_env()
+            or_key = env.get("OPENROUTER_API_KEY") or os.environ.get("OPENROUTER_API_KEY", "")
+            desk = _WB_DB.get_workbench_desk_data() if _WB_DB else {}
+            ops = get_cached_ops()
+            ctx = {
+                "open_cases": [
+                    {"id": c.get("id"), "title": c.get("title"), "status": c.get("status"), "host": c.get("host_name"), "verdict": c.get("ai_verdict")}
+                    for c in (desk.get("cases") or [])[:8]
+                ],
+                "recent_alerts": [
+                    {"id": a.get("id"), "title": a.get("title"), "sev": a.get("severity"), "host": a.get("host_name"), "status": a.get("status"), "ai_verdict": a.get("ai_verdict")}
+                    for a in (desk.get("alerts") or [])[:15]
+                ],
+                "t1_stats": desk.get("t1_stats"),
+                "mitre_summary": {k: v for k, v in (ops.get("mitre") or {}).items() if k != "tactics"},
+                "latest_purple_run": (ops.get("purple") or {}).get("latest_run"),
+                "sigma_rules_count": len(desk.get("sigma_rules") or []),
+            }
+            if not or_key:
+                reply = f"OpenRouter API key not found in /srv/soc/.env. Live context snapshot: {json.dumps(ctx, indent=2)[:1500]}"
+                if _WB_DB:
+                    _WB_DB.log_ai_job("soc-analyst", prompt, reply, "error")
+                self._send_json(200, {"ok": True, "reply": reply})
+                return
+            req_payload = {
+                "model": "deepseek/deepseek-chat-v3-0324",
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are Philipp's Tier-2 Homelab SOC Analyst & Purple-Team Coach. "
+                            "Answer concisely and technically using the live SOC context below (Elastic, ClickHouse OCSF, GRR, PurpleForge, Sigma DaC). "
+                            "Include concrete KQL, ClickHouse SQL, or Sigma hints when useful.\n"
+                            f"LIVE_SOC_CONTEXT={json.dumps(ctx)}"
+                        ),
+                    },
+                    {"role": "user", "content": prompt},
+                ],
+                "max_tokens": 900,
+                "temperature": 0.2,
+            }
+            try:
+                req = urllib.request.Request(
+                    "https://openrouter.ai/api/v1/chat/completions",
+                    data=json.dumps(req_payload).encode("utf-8"),
+                    headers={"Authorization": f"Bearer {or_key}", "Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=35.0) as resp:
+                    rj = json.loads(resp.read().decode("utf-8"))
+                    reply = rj["choices"][0]["message"]["content"]
+                if _WB_DB:
+                    _WB_DB.log_ai_job("soc-analyst", prompt, reply, "completed")
+                self._send_json(200, {"ok": True, "reply": reply})
+            except Exception as exc:
+                self._send_json(502, {"ok": False, "error": str(exc)[:300]})
+            return
+
+        if path == "/api/wb/purple/drill/start":
+            if not self._is_authelia_philipp():
+                self._send_json(403, {"ok": False, "error": "Authelia SSO required"})
+                return
+            if _WB_DB is None:
+                self._send_json(503, {"ok": False, "error": "DB unavailable"})
+                return
+            import random, uuid as _uuid
+            body = self._read_json_body() or {}
+            diff = str(body.get("difficulty") or "L1").upper()
+            pools = {
+                "L1": [
+                    ("AD Discovery & ESC8 Recon", ["ad_ldap_recon", "adcs_web_probe"]),
+                    ("WinRM Lateral Probe & Linux Exfil", ["winrm_lateral_probe", "linux_secret_exfil_canary"]),
+                ],
+                "L2": [
+                    ("Kerberoast & Lateral Pivoting", ["kerberos_tgs_probe", "winrm_lateral_probe", "smb_admin_share_probe"]),
+                    ("Linux Compromise & Persistence", ["linux_secret_exfil_canary", "linux_cron_persistence_canary"]),
+                ],
+                "L3": [
+                    ("Multi-Stage Hybrid AD + Linux Intrusion", ["ad_ldap_recon", "kerberos_tgs_probe", "smb_admin_share_probe", "linux_secret_exfil_canary"]),
+                ],
+            }
+            title, steps = random.choice(pools.get(diff, pools["L1"]))
+            drill_id = f"drill-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}-{_uuid.uuid4().hex[:5]}"
+            rec = _WB_DB.create_blind_drill(
+                drill_id, diff, f"Blind Drill ({diff})",
+                {"hidden_title": title, "step_ids": steps, "started_at": datetime.now(UTC).isoformat()},
+            )
+
+            def _run_drill() -> None:
+                subprocess.run(
+                    [PURPLE_BIN, "run", "--steps", ",".join(steps)],
+                    capture_output=True, text=True, timeout=420, check=False,
+                )
+                invalidate_caches()
+
+            threading.Thread(target=_run_drill, daemon=True).start()
+            invalidate_caches()
+            self._send_json(202, {
+                "ok": True,
+                "drill_id": drill_id,
+                "difficulty": diff,
+                "status": "active",
+                "message": "Blind scenario launched on the range! Hunt in Alerts, Kibana, Arkime PCAP & GRR, then click Reveal & Grade.",
+                "drill": {"drill_id": rec.get("drill_id"), "difficulty": diff, "status": "active", "started_at": rec.get("started_at")},
+            })
+            return
+
+        if path == "/api/wb/purple/drill/reveal":
+            if not self._is_authelia_philipp():
+                self._send_json(403, {"ok": False, "error": "Authelia SSO required"})
+                return
+            if _WB_DB is None:
+                self._send_json(503, {"ok": False, "error": "DB unavailable"})
+                return
+            body = self._read_json_body() or {}
+            drill_id = str(body.get("drill_id") or "").strip()
+            analyst_notes = str(body.get("analyst_notes") or "").strip()
+            drill = _WB_DB.get_blind_drill(drill_id)
+            if not drill:
+                self._send_json(404, {"ok": False, "error": "Drill not found"})
+                return
+            scen = drill.get("scenario_json") or {}
+            purple_ops = _fetch_purple_ops()
+            latest = purple_ops.get("latest_run") or {}
+            grade = {
+                "hidden_title": scen.get("hidden_title", ""),
+                "ground_truth_steps": scen.get("step_ids", []),
+                "latest_run_id": latest.get("run_id", ""),
+                "soc_score_pct": latest.get("overall_score_pct", 0),
+                "detected_count": latest.get("detected_count", 0),
+                "total_steps": latest.get("total_steps", len(scen.get("step_ids", []))),
+                "steps_detail": latest.get("steps", []),
+            }
+            updated = _WB_DB.reveal_blind_drill(drill_id, analyst_notes, grade)
+            invalidate_caches()
+            self._send_json(200, {"ok": True, "drill": updated})
+            return
+
+        if path == "/api/actions/range-reset":
+            if not self._is_authelia_philipp():
+                self._send_json(403, {"ok": False, "error": "Authelia SSO required"})
+                return
+            body = self._read_json_body() or {}
+            snap = str(body.get("snapshot") or "ad-lab-baseline").strip()
+            if snap not in ("ad-lab-baseline", "telemetry-v2-baseline", "edr-baseline", "pth-baseline", "clean-baseline"):
+                self._send_json(400, {"ok": False, "error": f"Unsupported snapshot {snap!r}"})
+                return
+            proc = subprocess.run(
+                [RANGECTL_BIN, "--host", "eclipse", "reset", "--snapshot", snap],
+                capture_output=True, text=True, timeout=60, check=False,
+            )
+            invalidate_caches()
+            self._send_json(200 if proc.returncode == 0 else 500, {
+                "ok": proc.returncode == 0, "snapshot": snap,
+                "output": (proc.stdout + "\n" + proc.stderr).strip()[:600],
+            })
+            return
 
         if path == "/api/actions/grr-triage":
             if not self._is_authelia_philipp():
@@ -2810,8 +3242,9 @@ class PortalHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    server = ThreadingHTTPServer(("127.0.0.1", 8449), PortalHandler)
-    print("soc-portal-api listening on http://127.0.0.1:8449", flush=True)
+    bind_host = os.environ.get("SOC_PORTAL_BIND", "0.0.0.0")
+    server = ThreadingHTTPServer((bind_host, 8449), PortalHandler)
+    print(f"soc-portal-api listening on http://{bind_host}:8449", flush=True)
     server.serve_forever()
 
 

@@ -206,7 +206,7 @@ const nowIso = new Date().toISOString();
 const executionId = String($execution.id || '');
 const n8nUrl = `https://n8n.frenzel.lol/workflow/${$workflow.id}/executions/${$execution.id}`;
 
-const NCB_BASE = ($env.SOC_NOCOBASE_URL || 'http://soc-nocobase:80').replace(/\/$/, '');
+const NCB_BASE = ($env.SOC_NOCOBASE_URL || 'http://172.26.0.1:8449').replace(/\/$/, '');
 const NCB_KEY = $env.SOC_NOCOBASE_API_KEY || '';
 const PORTAL_URL = ($env.SOC_PORTAL_URL || 'http://100.81.76.81:8440').replace(/\/$/, '');
 
@@ -693,7 +693,7 @@ return [{
             },
             _ncb_http_node(
                 "Log Hunt Run Start",
-                "http://soc-nocobase:80/api/soc_automation_runs:create",
+                "http://172.26.0.1:8449/api/soc_automation_runs:create",
                 "={{ JSON.stringify({ execution_id: $json.execution_id, workflow_name: '02 - Daily YARA & IOC Threat Hunt', status: 'running', trigger_source: 'soc-daily-yara-hunt.timer', started_at: $json.now_iso, summary: $json.summary_text, n8n_url: $json.n8n_url, payload_json: $json.alert_payload.raw_json }) }}",
                 [620, 300],
             ),
@@ -719,25 +719,25 @@ return [{
             },
             _ncb_http_node(
                 "Create YARA Alert",
-                "http://soc-nocobase:80/api/soc_alerts:create",
+                "http://172.26.0.1:8449/api/soc_alerts:create",
                 "={{ JSON.stringify($('Prepare Hunt Summary').item.json.alert_payload) }}",
                 [1100, 180],
             ),
             _ncb_http_node(
                 "Create YARA Case",
-                "http://soc-nocobase:80/api/soc_cases:create",
+                "http://172.26.0.1:8449/api/soc_cases:create",
                 "={{ JSON.stringify($('Prepare Hunt Summary').item.json.case_payload) }}",
                 [1320, 180],
             ),
             _ncb_http_node(
                 "Mark Hunt Run Complete (Hits)",
-                "=http://soc-nocobase:80/api/soc_automation_runs:update?filterByTk={{ $('Log Hunt Run Start').item.json.data.id }}",
+                "=http://172.26.0.1:8449/api/soc_automation_runs:update?filterByTk={{ $('Log Hunt Run Start').item.json.data.id }}",
                 "={{ JSON.stringify({ status: 'success', finished_at: new Date().toISOString(), duration_ms: Date.now() - $('Prepare Hunt Summary').item.json.started_ms, summary: $('Prepare Hunt Summary').item.json.summary_text, case_id: $json.data.id, alert_id: $('Create YARA Alert').item.json.data.id }) }}",
                 [1550, 180],
             ),
             _ncb_http_node(
                 "Mark Hunt Run Clean",
-                "=http://soc-nocobase:80/api/soc_automation_runs:update?filterByTk={{ $('Log Hunt Run Start').item.json.data.id }}",
+                "=http://172.26.0.1:8449/api/soc_automation_runs:update?filterByTk={{ $('Log Hunt Run Start').item.json.data.id }}",
                 "={{ JSON.stringify({ status: 'success', finished_at: new Date().toISOString(), duration_ms: Date.now() - $('Prepare Hunt Summary').item.json.started_ms, summary: $('Prepare Hunt Summary').item.json.summary_text }) }}",
                 [1100, 420],
             ),
@@ -855,7 +855,7 @@ return [{
             },
             _ncb_http_node(
                 "Log Drilldown Start",
-                "http://soc-nocobase:80/api/soc_automation_runs:create",
+                "http://172.26.0.1:8449/api/soc_automation_runs:create",
                 "={{ JSON.stringify({ execution_id: $json.execution_id, workflow_name: '03 - Elastic Live Drilldown Pivot Runner', status: 'running', trigger_source: 'nocobase-drilldown', started_at: $json.now_iso, summary: 'Querying ES: ' + $json.query, n8n_url: $json.n8n_url }) }}",
                 [620, 300],
             ),
@@ -888,7 +888,7 @@ return [{
             },
             _ncb_http_node(
                 "Mark Drilldown Success",
-                "=http://soc-nocobase:80/api/soc_automation_runs:update?filterByTk={{ $('Log Drilldown Start').item.json.data.id }}",
+                "=http://172.26.0.1:8449/api/soc_automation_runs:update?filterByTk={{ $('Log Drilldown Start').item.json.data.id }}",
                 "={{ JSON.stringify({ status: 'success', finished_at: new Date().toISOString(), duration_ms: $json.duration_ms, summary: 'ES Drilldown (' + $json.query + '): ' + $json.total + ' total hits', payload_json: { total: $json.total, sample: $json.hits.slice(0, 10) } }) }}",
                 [1320, 300],
             ),
@@ -939,7 +939,7 @@ def _wf_elastic_ack() -> dict[str, Any]:
             },
             _ncb_http_node(
                 "Log Ack Start",
-                "http://soc-nocobase:80/api/soc_automation_runs:create",
+                "http://172.26.0.1:8449/api/soc_automation_runs:create",
                 "={{ JSON.stringify({ execution_id: String($execution.id || ''), workflow_name: '04 - Sync Alert Status to Kibana Elastic', status: 'running', trigger_source: 'nocobase-action', started_at: new Date().toISOString(), summary: 'Syncing alert ' + ($json.body.alert_uuid || '') + ' -> ' + ($json.body.status || 'acknowledged'), n8n_url: 'https://n8n.frenzel.lol/workflow/' + $workflow.id + '/executions/' + $execution.id }) }}",
                 [420, 300],
             ),
@@ -966,7 +966,7 @@ def _wf_elastic_ack() -> dict[str, Any]:
             },
             _ncb_http_node(
                 "Mark Ack Success",
-                "=http://soc-nocobase:80/api/soc_automation_runs:update?filterByTk={{ $('Log Ack Start').item.json.data.id }}",
+                "=http://172.26.0.1:8449/api/soc_automation_runs:update?filterByTk={{ $('Log Ack Start').item.json.data.id }}",
                 "={{ JSON.stringify({ status: 'success', finished_at: new Date().toISOString(), summary: 'Updated Kibana alert status cleanly' }) }}",
                 [940, 300],
             ),
@@ -1049,7 +1049,7 @@ def _wf_mcp_ai_agent(mcp_cred_id: str, ncb_cred_id: str, openrouter_cred_id: str
                 "typeVersion": 1.2,
                 "position": [800, 560],
                 "parameters": {
-                    "endpointUrl": "http://soc-nocobase:80/api/mcp",
+                    "endpointUrl": "http://172.26.0.1:8449/api/mcp",
                     "serverTransport": "httpStreamable",
                     "authentication": "bearerAuth",
                 },
@@ -1077,7 +1077,7 @@ const nowIso = new Date().toISOString();
 const executionId = String($execution.id || '');
 const n8nUrl = `https://n8n.frenzel.lol/workflow/${$workflow.id}/executions/${$execution.id}`;
 
-const NCB_BASE = ($env.SOC_NOCOBASE_URL || 'http://soc-nocobase:80').replace(/\/$/, '');
+const NCB_BASE = ($env.SOC_NOCOBASE_URL || 'http://172.26.0.1:8449').replace(/\/$/, '');
 const NCB_KEY = $env.SOC_NOCOBASE_API_KEY || '';
 const PORTAL_URL = ($env.SOC_PORTAL_URL || 'http://100.81.76.81:8440').replace(/\/$/, '');
 const OPENCTI_URL = ($env.SOC_OPENCTI_URL || 'http://100.81.76.81:8463').replace(/\/$/, '');
@@ -1647,7 +1647,7 @@ const nowIso = new Date().toISOString();
 const executionId = String($execution.id || '');
 const n8nUrl = `https://n8n.frenzel.lol/workflow/${$workflow.id}/executions/${$execution.id}`;
 
-const NCB_BASE = ($env.SOC_NOCOBASE_URL || 'http://soc-nocobase:80').replace(/\/$/, '');
+const NCB_BASE = ($env.SOC_NOCOBASE_URL || 'http://172.26.0.1:8449').replace(/\/$/, '');
 const NCB_KEY = $env.SOC_NOCOBASE_API_KEY || '';
 const caseId = Number(body.case_id);
 if (!caseId) throw new Error('case_id is required for Tier-1 AI Triage');
@@ -1978,7 +1978,7 @@ const ctx = $('Load Case Context (NocoBase)').item.json;
 const rawOut = String($input.first().json.output || $input.first().json.text || '');
 const nowIso = new Date().toISOString();
 
-const NCB_BASE = ($env.SOC_NOCOBASE_URL || 'http://soc-nocobase:80').replace(/\/$/, '');
+const NCB_BASE = ($env.SOC_NOCOBASE_URL || 'http://172.26.0.1:8449').replace(/\/$/, '');
 const NCB_KEY = $env.SOC_NOCOBASE_API_KEY || '';
 const ncbReq = async (method, path, payload) => {
   const opts = {

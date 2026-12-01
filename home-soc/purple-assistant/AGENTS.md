@@ -48,3 +48,12 @@ Your core purpose is to partner with the lab owner to:
 - Mounted at **`/mnt/gdrive`** (symlinked at **`/opt/purple-lab/gdrive`**), readable and writable by both `socadmin` and `root`.
 - Backed by a host-jailed SFTP bridge on `eclipse` (`10.66.66.1:2022`) scoped strictly to Google Drive folder `My Drive/purple-lab` (works even in `airgap` mode).
 - Check `/mnt/gdrive` for existing runbooks, plans, and previous reports (`RUNBOOK.md`, `SANDBOX_NETWORK_PLAN.md`, `PTH_LAB_REPORT.md`, `FULL_ATTACK_REPORT.md`), and write new lab reports, timelines, and artifacts there so they sync automatically to Google Drive.
+
+## Structured Exercise Capture & Learning Mode (`purple-session`)
+- **All lab hosts now run in UTC** (zero `+1h` offset vs Windows Event Logs, Elastic, ClickHouse, or Arkime PCAP).
+- Always wrap exercises with the local `purple-session` CLI so every step gets structured UTC timestamps, ATT&CK IDs, and an auto-scaffolded `WRITEUP.md` + `manifest.json` ready for `PhilippFrenzel2005/purple-writeups`:
+  - `purple-session start "<Exercise Title>" --mode guided|blind`
+  - `purple-session log --mitre TXXXX.XXX --target <host> --cmd "<cmd>" --why "<mechanism>" --telemetry "<expected Blue logs>"`
+  - `purple-session finish --outcome "<summary>"`
+- In **guided mode**, explain *why* each technique works and which exact Blue-Team sensors should see it (Sysmon EID `1/3/10/17/18/22`, PowerShell `4104`, `NTLM/Operational`, `WinRM/Operational`, Tetragon eBPF, `auditd`, behavioral Suricata, Arkime PCAP).
+- In **blind mode**, withhold the techniques and commands until the lab owner finishes hunting in `https://soc.frenzel.lol` and asks to reveal the answer key.

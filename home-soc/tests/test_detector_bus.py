@@ -193,6 +193,41 @@ def test_tier0_provenance_suppresses_internal_soc_telemetry_without_secrets():
         )
         assert evaluate_builtin_tier0_provenance(return_win) is None
 
+    # Routine outbound public HTTPS/TLS on br-soc-range without IDS alert or sensitive chunks -> suppressed
+    public_https_win = OCSFWindow(
+        window_id="w-benign-https",
+        host_name="br-soc-range",
+        host_intent_profile="host=br-soc-range;actor=suricata",
+        sensitive_pchunks=[],
+        untrusted_uchunks=["inbound_src=10.66.66.12 class=network_activity user="],
+        candidate_args=["dst=48.209.138.189:443"],
+        trigger_event=OCSFEvent(
+            event_uid="ev-t0-tls",
+            class_name="network_activity",
+            event_code="tls",
+            host_name="br-soc-range",
+        ),
+    )
+    assert evaluate_builtin_tier0_provenance(public_https_win) is None
+
+    # Actual Suricata IDS alert on br-soc-range STILL triggers a verdict
+    ids_alert_win = OCSFWindow(
+        window_id="w-ids-alert",
+        host_name="br-soc-range",
+        host_intent_profile="host=br-soc-range;actor=suricata",
+        sensitive_pchunks=[],
+        untrusted_uchunks=["inbound_src=10.66.66.12 class=network_activity user="],
+        candidate_args=["dst=10.66.66.50:18080"],
+        trigger_event=OCSFEvent(
+            event_uid="ev-t0-alert",
+            class_name="network_activity",
+            event_code="alert",
+            host_name="br-soc-range",
+            raw_metadata={"rule_id": "9100008", "severity": "high"},
+        ),
+    )
+    assert evaluate_builtin_tier0_provenance(ids_alert_win) is not None
+
     # If a sensitive secret chunk IS present, even internal destinations STILL trigger a verdict
     exfil_win = OCSFWindow(
         window_id="w-exfil-1",

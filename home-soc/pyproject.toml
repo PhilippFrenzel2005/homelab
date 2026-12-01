@@ -15,6 +15,7 @@ dependencies = [
     "pysigma>=1.5.1",
     "pysigma-backend-elasticsearch>=2.1.1",
     "pysigma-pipeline-windows>=2.0.1",
+    "psycopg[binary]>=3.2.0",
 ]
 
 [project.scripts]

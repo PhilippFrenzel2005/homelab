@@ -77,6 +77,28 @@ def evaluate_builtin_tier0_provenance(win: OCSFWindow) -> DetectorVerdict | None
     has_priv = len(win.sensitive_pchunks) > 0
     has_untrust = len(win.untrusted_uchunks) > 0
     allow_soc_telemetry = not has_priv
+
+    # Pure network sensor telemetry (br-soc-range Suricata flow/http/tls/dns without host process lineage
+    # or sensitive chunks) should only emit Tier-0 provenance verdicts when it is an actual IDS alert
+    # or egress targeting the range adversary staging host (10.66.66.50). This prevents routine VM
+    # outbound HTTPS/DNS (e.g. Microsoft/Ubuntu updates on :443) from flooding detector verdicts.
+    if (
+        win.host_name == "br-soc-range"
+        and not has_priv
+        and win.trigger_event.class_name == "network_activity"
+    ):
+        raw_meta = win.trigger_event.raw_metadata or {}
+        is_ids_alert = (
+            str(win.trigger_event.event_code or "").lower() == "alert"
+            or bool(raw_meta.get("rule_id"))
+            or str(raw_meta.get("severity", "")).lower() in ("high", "critical")
+        )
+        hits_adversary_host = any(
+            "dst=10.66.66.50:" in a or a == "dst=10.66.66.50" for a in win.candidate_args
+        )
+        if not (is_ids_alert or hits_adversary_host):
+            return None
+
     has_external_sink = any(
         _is_external_sink_arg(a, allow_soc_telemetry=allow_soc_telemetry)
         for a in win.candidate_args

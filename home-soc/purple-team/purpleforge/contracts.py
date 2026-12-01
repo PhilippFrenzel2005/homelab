@@ -7,7 +7,16 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-StepStatus = Literal["pending", "running", "detected", "telemetry_only", "missed", "error"]
+StepStatus = Literal[
+    "pending",
+    "running",
+    "detected",
+    "detected_full",
+    "detected_network_only",
+    "telemetry_only",
+    "missed",
+    "error",
+]
 CampaignStatus = Literal["queued", "running", "completed", "failed"]
 ExecutorKind = Literal["purple_ssh", "lin_ssh", "local_canary"]
 
@@ -33,6 +42,10 @@ class PurpleTechniqueSpec(BaseModel):
     verify_window_sec: int = Field(default=45, ge=5, le=180)
     non_destructive: bool = True
     safety_note: str = "Read-only probe or ephemeral /tmp canary with guaranteed cleanup."
+    why_it_works: str = ""
+    expected_artifacts: list[str] = Field(default_factory=list)
+    detection_hint: str = ""
+    evasion_note: str = ""
 
 
 class PurpleCampaignSpec(BaseModel):
@@ -67,6 +80,10 @@ class PurpleStepResult(BaseModel):
     siem_mttd_sec: float | None = None
     matched_rules: list[str] = Field(default_factory=list)
     kibana_alert_url: str = ""
+    arkime_pcap_url: str = ""
+    t1_ai_verdict: str = "none"
+    why_it_works: str = ""
+    detection_hint: str = ""
     grr_flow_id: str = ""
     grr_ui_url: str = ""
     error_detail: str = ""
@@ -94,13 +111,15 @@ class PurpleCampaignRun(BaseModel):
 
     def recompute_metrics(self) -> None:
         self.total_steps = len(self.steps)
-        self.detected_count = sum(1 for s in self.steps if s.status == "detected")
+        full_det = sum(1 for s in self.steps if s.status in ("detected", "detected_full"))
+        net_only = sum(1 for s in self.steps if s.status == "detected_network_only")
+        self.detected_count = full_det + net_only
         self.telemetry_only_count = sum(1 for s in self.steps if s.status == "telemetry_only")
         self.missed_count = sum(1 for s in self.steps if s.status == "missed")
         self.error_count = sum(1 for s in self.steps if s.status == "error")
         if self.total_steps > 0:
-            # Full detection = 1.0, telemetry-only visibility = 0.5
-            pts = self.detected_count + 0.5 * self.telemetry_only_count
+            # Full SIEM/EDR detection = 1.0, network-only = 0.75, telemetry-only = 0.5
+            pts = full_det + 0.75 * net_only + 0.5 * self.telemetry_only_count
             self.overall_score_pct = round((pts / self.total_steps) * 100.0, 1)
         else:
             self.overall_score_pct = 0.0

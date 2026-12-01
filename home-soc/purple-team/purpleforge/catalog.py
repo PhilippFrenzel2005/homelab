@@ -25,6 +25,8 @@ PURPLE_TECHNIQUES: dict[str, PurpleTechniqueSpec] = {
         expected_telemetry_terms=["10.66.66.10", "389", "9100006"],
         verify_window_sec=35,
         safety_note="Read-only anonymous RootDSE LDAP query; modifies nothing in AD.",
+        why_it_works="Domain discovery begins by querying LDAP RootDSE (TCP 389) to discover defaultNamingContext, domain controllers, and forest topology before deeper BloodHound/ACL enumeration.",
+        detection_hint="Check Elastic logs-suricata.eve-* (event_type:ldap) and win-dc01 Security Event 4662 / Directory Service Access. Evasion test: try LDAPS (636) or throttle query cadence below the Suricata burst threshold.",
     ),
     "adcs_web_probe": PurpleTechniqueSpec(
         step_id="adcs_web_probe",
@@ -43,6 +45,8 @@ PURPLE_TECHNIQUES: dict[str, PurpleTechniqueSpec] = {
         expected_telemetry_terms=["certsrv", "9100004", "10.66.66.10"],
         verify_window_sec=35,
         safety_note="Single read-only HTTP HEAD request; does not enroll or issue certificates.",
+        why_it_works="AD CS Web Enrollment (/certsrv/) over HTTP without EPA allows NTLM relay attacks (ESC8) to request domain-admin or DC authentication certificates.",
+        detection_hint="Inspect Suricata HTTP URI logs (/certsrv), Arkime PCAP HTTP headers (WWW-Authenticate: NTLM), and win-dc01 IIS / AD CS Event IDs 4886 & 4887.",
     ),
     "kerberos_tgs_probe": PurpleTechniqueSpec(
         step_id="kerberos_tgs_probe",
@@ -64,6 +68,8 @@ PURPLE_TECHNIQUES: dict[str, PurpleTechniqueSpec] = {
         expected_telemetry_terms=["10.66.66.10", "9100005", "88"],
         verify_window_sec=35,
         safety_note="TCP handshake probe only; requests no credentials and locks no accounts.",
+        why_it_works="Kerberoasting requests TGS service tickets (Event 4769) encrypted with RC4-HMAC (0x17) for domain service accounts with SPNs so their password hashes can be audited offline.",
+        detection_hint="Look for win-dc01 Security Event 4769 with TicketEncryptionType=0x17 and Suricata krb5.ticket_encryption:weak (SID 9100005). Evasion stretch: request AES256 (0x12) tickets and detect by anomalous TGS volume per user.",
     ),
     "winrm_lateral_probe": PurpleTechniqueSpec(
         step_id="winrm_lateral_probe",
@@ -85,6 +91,8 @@ PURPLE_TECHNIQUES: dict[str, PurpleTechniqueSpec] = {
         expected_telemetry_terms=["5985", "9100003", "10.66.66.11"],
         verify_window_sec=35,
         safety_note="Unauthenticated WinRM handshake check; executes no remote commands.",
+        why_it_works="WinRM (TCP 5985 /wsman) spawns remote shells under wsmprovhost.exe, making parent-child process lineage (wsmprovhost.exe -> cmd/powershell) a high-fidelity lateral movement signal.",
+        detection_hint="Correlate win-ws01 Microsoft-Windows-WinRM/Operational (EID 6/91/169), Sysmon EID 1 (parent=wsmprovhost.exe), and Suricata HTTP POST /wsman (SID 9100003).",
     ),
     "smb_admin_share_probe": PurpleTechniqueSpec(
         step_id="smb_admin_share_probe",
@@ -107,6 +115,8 @@ PURPLE_TECHNIQUES: dict[str, PurpleTechniqueSpec] = {
         expected_telemetry_terms=["445", "9100007", "10.66.66.11"],
         verify_window_sec=35,
         safety_note="Non-destructive SMB packet probe; performs no authentication or writes.",
+        why_it_works="Lateral execution tools connect to ADMIN$/IPC$ over SMB (TCP 445) to create remote services or named pipes (svcctl/atsvc/PSEXESVC).",
+        detection_hint="Inspect win-ws01 Security 5140/5145, Microsoft-Windows-NTLM/Operational (8001-8004), Sysmon EID 17/18 (Named Pipes), and Suricata SMB SIDs 9100007/9100009.",
     ),
     "linux_secret_exfil_canary": PurpleTechniqueSpec(
         step_id="linux_secret_exfil_canary",
@@ -138,6 +148,8 @@ PURPLE_TECHNIQUES: dict[str, PurpleTechniqueSpec] = {
         grr_auto_triage_host="lin-srv01",
         verify_window_sec=45,
         safety_note="Uses dummy /tmp canary only (never real secrets) and deletes it in finally.",
+        why_it_works="Post-exploitation on Linux app servers often reads .env or credential files and pipes base64 output directly to curl/nc egress to avoid touching disk.",
+        detection_hint="Correlate lin-srv01 Cilium Tetragon eBPF (logs-tetragon.events-*), Elastic Defend process events, auditd watches, soc-detector-bus provenance verdicts, and Suricata SID 9100002/9100008.",
     ),
     "linux_cron_persistence_canary": PurpleTechniqueSpec(
         step_id="linux_cron_persistence_canary",
@@ -163,6 +175,31 @@ PURPLE_TECHNIQUES: dict[str, PurpleTechniqueSpec] = {
         grr_auto_triage_host="lin-srv01",
         verify_window_sec=45,
         safety_note="Writes only to /tmp/.soc_cron_canary_* (never real /etc/cron.d/) and deletes immediately.",
+        why_it_works="Cron entries in /etc/cron.d/ or SSH authorized_keys provide durable root/user persistence across reboots on Linux hosts.",
+        detection_hint="Inspect lin-srv01 Tetragon eBPF process_exec, auditd key soc_cron_persist, and Sigma rule 12_linux_ssh_cron_persistence.yml.",
+    ),
+    "win_dns_sysmon_canary": PurpleTechniqueSpec(
+        step_id="win_dns_sysmon_canary",
+        technique_id="T1071.004",
+        tactic="Command and Control",
+        name="Windows DNS / WinRM Telemetry Health Canary",
+        description="Safe read-only DNS resolution & WinRM operational check verifying Windows Sysmon EID 22 and PowerShell 4104 pipelines.",
+        target_host="win-ws01",
+        executor="purple_ssh",
+        command=(
+            "curl -sS -m 5 -i -X POST http://10.66.66.11:5985/wsman "
+            "-H 'Content-Type: application/soap+xml' -H 'User-Agent: PurpleForge-Canary-{run_id}' -d '' 2>&1 | head -n 4 || true"
+        ),
+        expected_rule_substrings=[
+            "WinRM /wsman",
+            "WinRM Lateral",
+        ],
+        expected_suricata_sids=[9100003],
+        expected_telemetry_terms=["5985", "10.66.66.11", "wsman"],
+        verify_window_sec=35,
+        safety_note="Read-only HTTP probe verifying Windows network/WinRM telemetry parity.",
+        why_it_works="Verifies end-to-end correlation between Suricata HTTP/WinRM inspection, Arkime PCAP capture, and Windows endpoint logs.",
+        detection_hint="Pivot in Arkime PCAP (ip==10.66.66.11 && port==5985) and Kibana logs-windows.winrm_operational-*.",
     ),
 }
 
@@ -193,10 +230,23 @@ PURPLE_CAMPAIGNS: dict[str, PurpleCampaignSpec] = {
     "linux_ebpf_exfil": PurpleCampaignSpec(
         campaign_id="linux_ebpf_exfil",
         name="Linux Endpoint Exfiltration & Persistence (2 Techniques)",
-        description="Validates Elastic Defend EDR, Sigma EQL, Suricata C2, and GRR DFIR hooks on lin-srv01.",
+        description="Validates Elastic Defend EDR, Tetragon eBPF, Sigma EQL, Suricata C2, and GRR DFIR hooks on lin-srv01.",
         step_ids=[
             "linux_secret_exfil_canary",
             "linux_cron_persistence_canary",
+        ],
+    ),
+    "windows_behavioral": PurpleCampaignSpec(
+        campaign_id="windows_behavioral",
+        name="Windows & AD Behavioral Telemetry Suite (6 Techniques)",
+        description="Validates AD Discovery, AD CS ESC8, Kerberos, WinRM, SMB Admin Share, and DNS/WinRM PCAP correlation.",
+        step_ids=[
+            "ad_ldap_recon",
+            "adcs_web_probe",
+            "kerberos_tgs_probe",
+            "winrm_lateral_probe",
+            "smb_admin_share_probe",
+            "win_dns_sysmon_canary",
         ],
     ),
     "full_soc_validation": PurpleCampaignSpec(
