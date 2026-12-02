@@ -1037,7 +1037,8 @@ def build_bloodhound_mcp(client: BloodHoundClient | None = None) -> MCPServer:
             summary = _summarize_bh_graph(res)
             paths_found = summary.get("edge_count", 0)
         except RuntimeError as exc:
-            if "HTTP 404" in str(exc):
+            msg = str(exc)
+            if "failed (404)" in msg or "HTTP 404" in msg or '"http_status":404' in msg:
                 summary = {"node_count": 0, "edge_count": 0, "nodes": [], "edges": []}
                 paths_found = 0
             else:
@@ -1059,7 +1060,8 @@ def build_bloodhound_mcp(client: BloodHoundClient | None = None) -> MCPServer:
             res = bh.request("POST", "/api/v2/graphs/cypher", {"query": q_clean, "include_properties": True})
             summary = _summarize_bh_graph(res)
         except RuntimeError as exc:
-            if "HTTP 404" in str(exc):
+            msg = str(exc)
+            if "failed (404)" in msg or "HTTP 404" in msg or '"http_status":404' in msg:
                 summary = {"node_count": 0, "edge_count": 0, "nodes": [], "edges": []}
             else:
                 raise

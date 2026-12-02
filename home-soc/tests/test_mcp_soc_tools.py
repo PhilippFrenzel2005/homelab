@@ -590,7 +590,9 @@ async def test_bloodhound_404_cypher_returns_zero_paths_cleanly() -> None:
     class NotFoundBHClient(FakeBloodHoundClient):
         def request(self, method: str, path: str, body: Any = None) -> Any:
             if path == "/api/v2/graphs/cypher":
-                raise RuntimeError("HTTP 404 POST http://127.0.0.1:8080/api/v2/graphs/cypher: Resource not found")
+                raise RuntimeError(
+                    'BloodHound POST /api/v2/graphs/cypher failed (404): {"http_status":404,"errors":[{"message":"resource not found"}]}'
+                )
             return super().request(method, path, body)
 
     mcp = build_bloodhound_mcp(NotFoundBHClient())  # type: ignore[arg-type]
