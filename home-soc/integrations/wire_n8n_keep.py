@@ -1,8 +1,8 @@
 """Idempotent n8n <-> Keep Alert Management & Adaptive Response bootstrap.
 
 Wires Philipp's Homelab SOC end-to-end with Keep (`http://soc-keep-backend:8080`,
-`https://keep.frenzel.lol`), n8n SOAR, Elastic Security / Kibana, OpenRouter
-DeepSeek Tier-1 AI Triage, and clickable drilldown pivots (Kibana, Arkime, GRR).
+`https://keep.frenzel.lol`), n8n SOAR, Elastic Security / Kibana, the full
+9-endpoint SOC MCP Agent, and clickable drilldown pivots (Kibana, Arkime, GRR).
 
 Design Principle:
   Keep is strictly a clean display of alerts with clickable drilldowns (Kibana
@@ -12,17 +12,15 @@ Design Principle:
 
 n8n Workflows managed:
   1. 01 - Elastic Security Alert Intake -> Keep        (/webhook/soc-elastic-alert)
-  2. 07 - Tier-1 AI Triage & Enrich -> Keep            (/webhook/soc-ai-triage)
-  3. 06 - Keep Adaptive Response Router (n8n)          (/webhook/soc-keep-action)
-  4. 02 - Daily YARA & IOC Threat Hunt -> Keep         (/webhook/soc-yara-hunt)
-  5. 04 - Sync Alert Status to Kibana Elastic          (/webhook/soc-elastic-ack)
-  6. 05 - SOC AI Agent (MCP: DiodeMCP + Keep)          (Chat trigger + Keep tool)
+  2. 06 - Keep Adaptive Response Router (n8n)          (/webhook/soc-keep-action)
+  3. 02 - Daily YARA & IOC Threat Hunt -> Keep         (/webhook/soc-yara-hunt)
+  4. 04 - Sync Alert Status to Kibana Elastic          (/webhook/soc-elastic-ack)
+  5. 05 - SOC AI Agent (MCP: Full SOC Suite)           (Chat trigger + 9 SOC MCP endpoints)
 
 Native Keep Workflows registered via Keep API:
   1. n8n-sync-status-to-elastic   (alert only_on_change=[status] + manual)
-  2. n8n-ai-triage-enrich         (manual)
-  3. n8n-elastic-host-context     (manual)
-  4. n8n-contain-host             (manual)
+  2. n8n-elastic-host-context     (manual)
+  3. n8n-contain-host             (manual)
 """
 
 from __future__ import annotations
@@ -33,6 +31,7 @@ import ipaddress
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -56,6 +55,33 @@ DEFAULT_GRR_PUBLIC_URL = "https://grr.frenzel.lol"
 DEFAULT_ALERT_INDEX = ".internal.alerts-security.alerts-default-000001"
 OPENROUTER_CRED_NAME = "OpenRouter DeepSeek V4.1 Flash"
 MCP_BEARER_CRED_NAME = "Homelab MCP Gateway Bearer"
+MCP_GATEWAY_BASE_URL = "http://192.168.178.129:8800"
+
+SOC_MCP_ENDPOINTS: tuple[tuple[str, str], ...] = (
+    ("MCP: Keep Alerts (/keep/mcp)", "/keep/mcp"),
+    ("MCP: Elastic SIEM (/elastic/mcp)", "/elastic/mcp"),
+    ("MCP: Arkime PCAP (/arkime/mcp)", "/arkime/mcp"),
+    ("MCP: BloodHound AD (/bloodhound/mcp)", "/bloodhound/mcp"),
+    ("MCP: Homelab SOC (/soc/mcp)", "/soc/mcp"),
+    ("MCP: OpenCTI (/opencti/mcp)", "/opencti/mcp"),
+    ("MCP: CAPEv2 (/cape/mcp)", "/cape/mcp"),
+    ("MCP: Caldera (/caldera/mcp)", "/caldera/mcp"),
+    ("MCP: VECTR (/vectr/mcp)", "/vectr/mcp"),
+)
+
+LEGACY_N8N_WORKFLOW_NAMES: tuple[str, ...] = (
+    "07 - Tier-1 AI Triage & Enrich -> Keep",
+)
+
+LEGACY_KEEP_WORKFLOW_NAMES: tuple[str, ...] = (
+    "n8n-ai-triage-enrich",
+)
+
+WORKFLOW_NAME_ALIASES: dict[str, tuple[str, ...]] = {
+    "05 - SOC AI Agent (MCP: Full SOC Suite)": (
+        "05 - SOC AI Agent (MCP: DiodeMCP + Keep)",
+    ),
+}
 
 # Exact Keep AlertSeverity enum (verified from live Keep /openapi.json):
 #   critical | high | warning | info | low
@@ -475,13 +501,57 @@ class N8nClient:
                     print(f"[n8n] Note deactivating legacy IRIS workflow '{name}': {exc}")
         return deactivated
 
-    def upsert_workflow(self, spec: dict[str, Any], *, activate: bool) -> str:
+    def delete_legacy_workflows(self, names: tuple[str, ...] = LEGACY_N8N_WORKFLOW_NAMES) -> list[str]:
+        """Deactivate and delete retired n8n workflows by exact name."""
+        target_names = set(names)
+        if not target_names:
+            return []
+        deleted: list[str] = []
+        existing = self.request("GET", "workflows?limit=100").get("data", [])
+        for wf in existing:
+            name = str(wf.get("name") or "")
+            wf_id = str(wf.get("id") or "")
+            if name not in target_names or not wf_id:
+                continue
+            if wf.get("active"):
+                try:
+                    self.request("POST", f"workflows/{wf_id}/deactivate", {})
+                except RuntimeError as exc:
+                    print(f"[n8n] Note deactivating legacy workflow '{name}': {exc}")
+            for attempt in range(5):
+                try:
+                    self.request("DELETE", f"workflows/{wf_id}")
+                    deleted.append(name)
+                    print(f"[n8n] Deleted legacy workflow '{name}' (id={wf_id})")
+                    break
+                except RuntimeError as exc:
+                    if "HTTP 409" in str(exc) and attempt < 4:
+                        time.sleep(0.5)
+                        continue
+                    print(f"[n8n] Note deleting legacy workflow '{name}': {exc}")
+                    break
+        return deleted
+
+    def upsert_workflow(
+        self,
+        spec: dict[str, Any],
+        *,
+        activate: bool,
+        alias_names: tuple[str, ...] = (),
+    ) -> str:
         existing = self.request("GET", "workflows?limit=100").get("data", [])
         match = next((w for w in existing if w.get("name") == spec["name"]), None)
+        if not match and alias_names:
+            alias_set = set(alias_names)
+            match = next((w for w in existing if w.get("name") in alias_set), None)
         if match:
             wf_id = str(match["id"])
+            old_name = str(match.get("name") or "")
             self.request("PUT", f"workflows/{wf_id}", spec)
-            print(f"[n8n] Updated workflow '{spec['name']}' (id={wf_id})")
+            if old_name and old_name != spec["name"]:
+                print(f"[n8n] Updated & renamed workflow '{old_name}' -> '{spec['name']}' (id={wf_id})")
+            else:
+                print(f"[n8n] Updated workflow '{spec['name']}' (id={wf_id})")
         else:
             created = self.request("POST", "workflows", spec)
             wf_id = str(created["id"])
@@ -583,6 +653,27 @@ class KeepClient:
         )
         print(f"[keep] Installed webhook provider '{provider_name}' -> {webhook_url}")
         return res
+
+    def delete_legacy_workflows(self, names: tuple[str, ...] = LEGACY_KEEP_WORKFLOW_NAMES) -> list[str]:
+        """Delete retired native Keep workflows by exact name."""
+        target_names = set(names)
+        if not target_names:
+            return []
+        deleted: list[str] = []
+        existing = self.request("GET", "/workflows")
+        workflows = existing if isinstance(existing, list) else []
+        for wf in workflows:
+            name = str(wf.get("name") or "")
+            wf_id = str(wf.get("id") or "")
+            if name not in target_names or not wf_id:
+                continue
+            try:
+                self.request("DELETE", f"/workflows/{wf_id}")
+                deleted.append(name)
+                print(f"[keep] Deleted legacy workflow '{name}' (id={wf_id})")
+            except RuntimeError as exc:
+                print(f"[keep] Note deleting legacy workflow '{name}': {exc}")
+        return deleted
 
     def upsert_workflow(self, name: str, yaml_text: str) -> dict[str, Any]:
         """Idempotently create or update a Keep YAML workflow by name."""
@@ -707,7 +798,6 @@ const appendKeepNote = async (fingerprint, newSectionMd) => {
 def build_wf_elastic_alert_intake(
     keep_url: str = KEEP_INTERNAL_URL,
     keep_api_key: str = KEEP_API_KEY,
-    n8n_internal_url: str = N8N_INTERNAL_URL,
 ) -> dict[str, Any]:
     """Build Workflow 01: Elastic Security Alert Intake -> Keep."""
     helpers = _js_keep_helpers(keep_url, keep_api_key)
@@ -901,21 +991,6 @@ return [{
                     "options": {},
                 },
             },
-            {
-                "name": "Trigger Tier-1 AI Triage",
-                "type": "n8n-nodes-base.httpRequest",
-                "typeVersion": 4.2,
-                "position": [960, 300],
-                "onError": "continueRegularOutput",
-                "parameters": {
-                    "method": "POST",
-                    "url": f"{n8n_internal_url.rstrip('/')}/webhook/soc-ai-triage",
-                    "sendBody": True,
-                    "specifyBody": "json",
-                    "jsonBody": "={{ JSON.stringify($('Push Normalized Alert to Keep').item.json) }}",
-                    "options": {"timeout": 120000},
-                },
-            },
         ],
         "connections": {
             "Elastic Alert Webhook": {
@@ -923,515 +998,6 @@ return [{
             },
             "Push Normalized Alert to Keep": {
                 "main": [[{"node": "Respond OK", "type": "main", "index": 0}]]
-            },
-            "Respond OK": {
-                "main": [[{"node": "Trigger Tier-1 AI Triage", "type": "main", "index": 0}]]
-            },
-        },
-    }
-
-
-# ---------------------------------------------------------------------------
-# Workflow 07: Tier-1 AI Triage & Enrich -> Keep
-# ---------------------------------------------------------------------------
-
-
-def build_wf_t1_ai_triage(
-    openrouter_cred_id: str,
-    model_id: str = DEFAULT_LLM_MODEL,
-    keep_url: str = KEEP_INTERNAL_URL,
-    keep_api_key: str = KEEP_API_KEY,
-    n8n_internal_url: str = N8N_INTERNAL_URL,
-) -> dict[str, Any]:
-    """Build Workflow 07: Tier-1 AI Triage & Enrich -> Keep."""
-    helpers = _js_keep_helpers(keep_url, keep_api_key)
-    n8n_url_lit = json.dumps(n8n_internal_url.rstrip("/"))
-
-    load_alert_code = (
-        helpers
-        + "\n\n"
-        + r"""
-const body = $input.first().json.body || $input.first().json || {};
-const fingerprint = String(body.fingerprint || '').trim();
-if (!fingerprint) {
-  throw new Error('fingerprint is required for Tier-1 AI Triage');
-}
-
-const existingAlert = await getKeepAlert(fingerprint);
-
-const elasticAlertId = String(body.elastic_alert_id || body.alert_id || (existingAlert && existingAlert.elastic_alert_id) || '').trim();
-const name = String(body.name || body.rule_name || (existingAlert && existingAlert.name) || 'Elastic Security Alert').trim();
-const severity = String(body.severity || (existingAlert && existingAlert.severity) || 'warning').trim().toLowerCase();
-const host = String(body.host || body.host_name || (existingAlert && existingAlert.host) || 'unknown-host').trim();
-const srcIp = String(body.source_ip || (existingAlert && existingAlert.source_ip) || '').trim();
-const dstIp = String(body.dest_ip || (existingAlert && existingAlert.dest_ip) || '').trim();
-const userName = String(body.user || (existingAlert && existingAlert.user) || '').trim();
-const mitreTactic = String(body.mitre_tactic || (existingAlert && existingAlert.mitre_tactic) || '').trim();
-const mitreTechnique = String(body.mitre_technique || (existingAlert && existingAlert.mitre_technique) || '').trim();
-const description = String(body.message || body.description || (existingAlert && existingAlert.description) || '').slice(0, 2500);
-const detectedAt = String(body.detected_at || (existingAlert && existingAlert.lastReceived) || new Date().toISOString());
-
-const encodeParens = (u) => String(u || '').replace(/\(/g, '%28').replace(/\)/g, '%29');
-const kibanaAlert = encodeParens(String(body.kibana_alert || (existingAlert && (existingAlert.kibana_alert || existingAlert.url)) || 'https://elastic.frenzel.lol/app/security/alerts'));
-const kibanaDiscover = encodeParens(String(body.kibana_discover || (existingAlert && existingAlert.kibana_discover) || `https://elastic.frenzel.lol/app/discover#/?_g=(time:(from:now-15m,to:now))&_a=(query:(language:kuery,query:'${encodeURIComponent(`host.name:"${host}"`)}'))`));
-const arkimePcap = String(body.arkime_pcap || (existingAlert && existingAlert.arkime_pcap) || (srcIp ? `https://pcap.frenzel.lol/sessions?expression=ip==${encodeURIComponent(srcIp)}` : 'https://pcap.frenzel.lol/sessions'));
-const grrClient = String(body.grr_client || (existingAlert && existingAlert.grr_client) || (host !== 'unknown-host' ? `https://grr.frenzel.lol/v2/clients?q=${encodeURIComponent(host)}` : 'https://grr.frenzel.lol/'));
-
-const agentPrompt = [
-  `Triage Keep Alert (fingerprint: ${fingerprint}, Elastic Alert ID: ${elasticAlertId || 'n/a'}):`,
-  `- Alert Name: ${name}`,
-  `- Severity: ${severity}`,
-  `- Host: ${host} | User: ${userName || 'n/a'} | Source IP: ${srcIp || 'n/a'} | Dest IP: ${dstIp || 'n/a'}`,
-  `- MITRE Tactic: ${mitreTactic || 'none'} | MITRE Technique: ${mitreTechnique || 'none'}`,
-  `- Detected At: ${detectedAt}`,
-  '',
-  'Alert Description / Message:',
-  description || '(none)',
-  '',
-  'MANDATORY STEPS:',
-  `1. Call elastic_security_query for surrounding logs on host.name:"${host}" (last 24h).`,
-  `2. Call elastic_defend_edr_query for endpoint process/file/network activity on host.name:"${host}".`,
-  '3. If an IP, domain, or tool name is present, call opencti_ioc_lookup.',
-  '4. Return ONLY a single valid JSON object matching the exact output schema in your system prompt.',
-].join('\n');
-
-return [{
-  json: {
-    fingerprint,
-    elastic_alert_id: elasticAlertId,
-    name,
-    severity,
-    host,
-    source_ip: srcIp,
-    dest_ip: dstIp,
-    user: userName,
-    mitre_tactic: mitreTactic,
-    mitre_technique: mitreTechnique,
-    description,
-    detected_at: detectedAt,
-    kibana_alert: kibanaAlert,
-    kibana_discover: kibanaDiscover,
-    arkime_pcap: arkimePcap,
-    grr_client: grrClient,
-    agent_prompt: agentPrompt,
-  },
-}];
-""".strip()
-    )
-
-    tool_elastic_security = r"""
-const esUrl = ($env.SOC_ELASTIC_URL || 'http://192.168.178.130:9200').replace(/\/$/, '');
-const apiKey = $env.SOC_ELASTIC_API_KEY || '';
-const q = String(query || '*').trim() || '*';
-try {
-  const res = await this.helpers.httpRequest({
-    method: 'POST',
-    url: `${esUrl}/logs-*/_search`,
-    headers: { Authorization: `ApiKey ${apiKey}`, 'Content-Type': 'application/json' },
-    body: {
-      size: 15,
-      sort: [{ '@timestamp': { order: 'desc' } }],
-      query: {
-        bool: {
-          filter: [{ range: { '@timestamp': { gte: 'now-24h' } } }],
-          must: [{ query_string: { query: q, lenient: true } }],
-        },
-      },
-      _source: ['@timestamp', 'host.name', 'event.module', 'event.dataset', 'event.action', 'source.ip', 'destination.ip', 'user.name', 'process.name', 'process.command_line', 'message'],
-    },
-    json: true,
-    timeout: 12000,
-  });
-  const total = res && res.hits && res.hits.total ? res.hits.total.value : 0;
-  const hits = ((res && res.hits && res.hits.hits) || []).map(h => {
-    const s = h._source || {};
-    return {
-      ts: s['@timestamp'],
-      host: s.host && s.host.name,
-      dataset: s.event && s.event.dataset,
-      action: s.event && s.event.action,
-      user: s.user && s.user.name,
-      src_ip: s.source && s.source.ip,
-      dst_ip: s.destination && s.destination.ip,
-      proc: s.process && s.process.name,
-      cmd: s.process && s.process.command_line ? String(s.process.command_line).slice(0, 220) : undefined,
-      msg: s.message ? String(s.message).slice(0, 220) : undefined,
-    };
-  });
-  return JSON.stringify({ query: q, total_hits_24h: total, sample: hits });
-} catch (err) {
-  return JSON.stringify({ query: q, error: String(err.message || err) });
-}
-""".strip()
-
-    tool_elastic_defend = r"""
-const esUrl = ($env.SOC_ELASTIC_URL || 'http://192.168.178.130:9200').replace(/\/$/, '');
-const apiKey = $env.SOC_ELASTIC_API_KEY || '';
-const q = String(query || '*').trim() || '*';
-try {
-  const res = await this.helpers.httpRequest({
-    method: 'POST',
-    url: `${esUrl}/logs-*/_search`,
-    headers: { Authorization: `ApiKey ${apiKey}`, 'Content-Type': 'application/json' },
-    body: {
-      size: 15,
-      sort: [{ '@timestamp': { order: 'desc' } }],
-      query: {
-        bool: {
-          filter: [
-            { range: { '@timestamp': { gte: 'now-24h' } } },
-            { terms: { 'event.module': ['endpoint', 'system', 'windows', 'auditd', 'suricata'] } },
-          ],
-          must: [{ query_string: { query: q, lenient: true } }],
-        },
-      },
-      _source: ['@timestamp', 'host.name', 'event.module', 'event.action', 'process.name', 'process.command_line', 'process.parent.name', 'file.path', 'user.name', 'destination.ip', 'destination.port', 'message'],
-    },
-    json: true,
-    timeout: 12000,
-  });
-  const total = res && res.hits && res.hits.total ? res.hits.total.value : 0;
-  const hits = ((res && res.hits && res.hits.hits) || []).map(h => {
-    const s = h._source || {};
-    return {
-      ts: s['@timestamp'],
-      host: s.host && s.host.name,
-      module: s.event && s.event.module,
-      action: s.event && s.event.action,
-      user: s.user && s.user.name,
-      parent_proc: s.process && s.process.parent && s.process.parent.name,
-      proc: s.process && s.process.name,
-      cmd: s.process && s.process.command_line ? String(s.process.command_line).slice(0, 260) : undefined,
-      file: s.file && s.file.path,
-      dst: s.destination && s.destination.ip ? `${s.destination.ip}:${s.destination.port || ''}` : undefined,
-      msg: s.message ? String(s.message).slice(0, 200) : undefined,
-    };
-  });
-  return JSON.stringify({ edr_query: q, total_hits_24h: total, sample: hits });
-} catch (err) {
-  return JSON.stringify({ edr_query: q, error: String(err.message || err) });
-}
-""".strip()
-
-    tool_opencti = r"""
-const url = ($env.SOC_OPENCTI_URL || 'http://100.81.76.81:8463').replace(/\/$/, '') + '/graphql';
-const token = $env.SOC_OPENCTI_TOKEN || '';
-const term = String(query || '').trim();
-if (!term) return JSON.stringify({ error: 'Provide an IP, domain, hash, CVE, or tool name' });
-try {
-  const res = await this.helpers.httpRequest({
-    method: 'POST',
-    url,
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: {
-      query: `query($search: String) {
-        stixCyberObservables(search: $search, first: 5) {
-          edges { node { entity_type observable_value x_opencti_score x_opencti_description } }
-        }
-        indicators(search: $search, first: 5) {
-          edges { node { name pattern x_opencti_score valid_from } }
-        }
-      }`,
-      variables: { search: term },
-    },
-    json: true,
-    timeout: 10000,
-  });
-  const d = (res && res.data) || {};
-  return JSON.stringify({
-    term,
-    observables: ((d.stixCyberObservables && d.stixCyberObservables.edges) || []).map(e => e.node),
-    indicators: ((d.indicators && d.indicators.edges) || []).map(e => e.node),
-  });
-} catch (err) {
-  return JSON.stringify({ term, error: String(err.message || err) });
-}
-""".strip()
-
-    apply_verdict_code = (
-        helpers
-        + f"\nconst N8N_INTERNAL_URL = {n8n_url_lit};\n\n"
-        + r"""
-const ctx = $('Load Alert Context (Keep)').item.json;
-const rawOut = String($input.first().json.output || $input.first().json.text || '');
-
-const tryParse = (s) => {
-  try { return JSON.parse(s); } catch (_) { return null; }
-};
-let parsed = tryParse(rawOut.trim());
-if (!parsed) {
-  const fenced = rawOut.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fenced) parsed = tryParse(fenced[1].trim());
-}
-if (!parsed) {
-  const first = rawOut.indexOf('{');
-  const last = rawOut.lastIndexOf('}');
-  if (first >= 0 && last > first) parsed = tryParse(rawOut.slice(first, last + 1));
-}
-if (!parsed || typeof parsed !== 'object') {
-  parsed = {
-    verdict: 'needs_review',
-    confidence: 50,
-    summary: 'AI Triage returned non-JSON output; flagging alert for manual analyst review.',
-    recommended_action: 'investigate',
-    mitre_analysis: rawOut.slice(0, 1200),
-    next_investigation_steps: ['Inspect Elastic Security alert in Kibana', 'Review host timeline in Kibana Discover'],
-  };
-}
-
-const allowedVerdicts = new Set(['true_positive', 'false_positive', 'needs_review']);
-const verdictLower = allowedVerdicts.has(String(parsed.verdict || '').toLowerCase())
-  ? String(parsed.verdict).toLowerCase()
-  : 'needs_review';
-const verdictUpper = verdictLower.toUpperCase();
-const confidence = Math.max(0, Math.min(100, Math.round(Number(parsed.confidence ?? 50))));
-const allowedActions = new Set(['investigate', 'escalate', 'contain_host', 'close_fp']);
-const rawAction = String(parsed.recommended_action || '').toLowerCase();
-const recommendedAction = allowedActions.has(rawAction)
-  ? rawAction
-  : (verdictLower === 'false_positive' ? 'close_fp' : 'investigate');
-const summary = String(parsed.summary || 'Tier-1 AI Triage completed.').slice(0, 1200);
-const mitreAnalysis = String(parsed.mitre_analysis || 'No additional MITRE mapping provided.').slice(0, 2000);
-const nextSteps = Array.isArray(parsed.next_investigation_steps)
-  ? parsed.next_investigation_steps.map(String).filter(Boolean).slice(0, 8)
-  : (parsed.next_investigation_steps ? [String(parsed.next_investigation_steps)] : []);
-
-const stepsMd = nextSteps.length
-  ? nextSteps.map((s, idx) => `${idx + 1}. ${s}`).join('\n')
-  : '1. Review Kibana alert details and surrounding host activity.';
-
-const ipLabel = ctx.source_ip || ctx.dest_ip || 'all sessions';
-const triageNoteMd = [
-  `## Tier-1 AI Triage: \`${verdictUpper}\` (${confidence}% confidence)`,
-  `- **Recommended Action:** \`${recommendedAction}\``,
-  `- **Summary:** ${summary}`,
-  '',
-  '### MITRE ATT&CK Analysis',
-  mitreAnalysis,
-  '',
-  '### Next Investigation Steps',
-  stepsMd,
-  '',
-  '### Investigation Drilldowns',
-  `- **Kibana Alert:** [Open Detection in Elastic](${ctx.kibana_alert})`,
-  `- **Kibana Discover (±15m):** [Host Timeline (\`${ctx.host}\`)](${ctx.kibana_discover})`,
-  `- **Arkime PCAP:** [Inspect Sessions (\`${ipLabel}\`)](${ctx.arkime_pcap})`,
-  `- **GRR Endpoint:** [Open GRR Client Search (\`${ctx.host}\`)](${ctx.grr_client})`,
-].join('\n');
-
-// 1. Enrich Keep alert fields (all string values per Keep EnrichAlertRequestBody)
-await enrichKeepAlert(ctx.fingerprint, {
-  ai_verdict: verdictUpper,
-  ai_confidence: `${confidence}%`,
-  ai_summary: summary,
-  ai_recommended_action: recommendedAction,
-  ai_triage_status: `completed (${new Date().toISOString()})`,
-});
-
-// 2. Write concise Markdown triage note + clickable drilldown links
-await appendKeepNote(ctx.fingerprint, triageNoteMd);
-
-let autoResolved = false;
-let elasticAckResp = null;
-
-// 3. Auto-resolve high-confidence FALSE_POSITIVE (>= 85%) in Keep & sync closed to Elastic
-if (verdictLower === 'false_positive' && confidence >= 85) {
-  autoResolved = true;
-  await keepReq('POST', 'alerts/event', {
-    id: ctx.elastic_alert_id || ctx.fingerprint,
-    name: ctx.name,
-    severity: ctx.severity || 'info',
-    status: 'resolved',
-    source: ['elastic'],
-    fingerprint: ctx.fingerprint,
-    url: ctx.kibana_alert,
-    description: ctx.description,
-    host: ctx.host,
-    elastic_alert_id: ctx.elastic_alert_id,
-    kibana_alert: ctx.kibana_alert,
-    kibana_discover: ctx.kibana_discover,
-    arkime_pcap: ctx.arkime_pcap,
-    grr_client: ctx.grr_client,
-  });
-
-  if (ctx.elastic_alert_id) {
-    try {
-      elasticAckResp = await this.helpers.httpRequest({
-        method: 'POST',
-        url: `${N8N_INTERNAL_URL}/webhook/soc-elastic-ack`,
-        body: {
-          alert_id: ctx.elastic_alert_id,
-          alert_uuid: ctx.elastic_alert_id,
-          status: 'closed',
-        },
-        json: true,
-        timeout: 15000,
-      });
-    } catch (e) {
-      elasticAckResp = { ok: false, error: String(e.message || e) };
-    }
-  }
-}
-
-return [{
-  json: {
-    ok: true,
-    fingerprint: ctx.fingerprint,
-    elastic_alert_id: ctx.elastic_alert_id,
-    verdict: verdictUpper,
-    confidence,
-    recommended_action: recommendedAction,
-    summary,
-    auto_resolved: autoResolved,
-    elastic_ack: elasticAckResp,
-  },
-}];
-""".strip()
-    )
-
-    system_prompt = (
-        "You are the Autonomous Tier-1 SOC Triage Analyst for Philipp's Homelab SOC (Keep Alerting + Elastic).\n"
-        "Homelab Topology:\n"
-        "- daybreak (192.168.178.129): Elastic/Kibana, Keep Alert Console, GRR Rapid Response, n8n, OpenCTI.\n"
-        "- eclipse (192.168.178.130): Elasticsearch, Suricata IDS, Arkime Full PCAP.\n"
-        "- Cyber Range (10.66.66.0/24): win-dc01 (.10 AD DC corp.soc.lab, TIER-0), win-ws01 (.11 Workstation), "
-        "lin-srv01 (.12 Ubuntu + Tetragon), purple-01 (.50 Red/Purple box).\n\n"
-        "Use your live investigation tools (`elastic_security_query`, `elastic_defend_edr_query`, `opencti_ioc_lookup`) "
-        "to corroborate host/network telemetry before deciding.\n"
-        "Classification Policy:\n"
-        "- Adversary/purple-team techniques (credential dumping, Kerberoasting, DCSync, encoded PowerShell, "
-        "WinRM lateral movement, reverse shells, C2 beaconing, SSH brute force + sudo escalation, YARA hits) -> `true_positive`.\n"
-        "- Only routine benign admin noise or explicitly `[BENIGN]` alerts -> `false_positive` with `recommended_action: \"close_fp\"`.\n"
-        "- Use `needs_review` when evidence is genuinely ambiguous.\n\n"
-        "STRICT JSON OUTPUT ONLY (no markdown prose outside the JSON object):\n"
-        "{\n"
-        '  "verdict": "true_positive" | "false_positive" | "needs_review",\n'
-        '  "confidence": 0-100,\n'
-        '  "summary": "Concise 1-2 sentence triage finding",\n'
-        '  "recommended_action": "investigate" | "escalate" | "contain_host" | "close_fp",\n'
-        '  "mitre_analysis": "MITRE ATT&CK tactic/technique assessment with evidence",\n'
-        '  "next_investigation_steps": ["Step 1", "Step 2", "Step 3"]\n'
-        "}"
-    )
-
-    return {
-        "name": "07 - Tier-1 AI Triage & Enrich -> Keep",
-        "settings": {"executionOrder": "v1"},
-        "nodes": [
-            {
-                "name": "T1 Triage Webhook",
-                "type": "n8n-nodes-base.webhook",
-                "typeVersion": 2,
-                "position": [160, 300],
-                "webhookId": "soc-ai-triage",
-                "parameters": {
-                    "httpMethod": "POST",
-                    "path": "soc-ai-triage",
-                    "responseMode": "responseNode",
-                    "options": {},
-                },
-            },
-            {
-                "name": "Load Alert Context (Keep)",
-                "type": "n8n-nodes-base.code",
-                "typeVersion": 2,
-                "position": [400, 300],
-                "parameters": {"jsCode": load_alert_code},
-            },
-            {
-                "name": "Tier-1 AI Triage Agent",
-                "type": "@n8n/n8n-nodes-langchain.agent",
-                "typeVersion": 1.7,
-                "position": [700, 300],
-                "parameters": {
-                    "promptType": "define",
-                    "text": "={{ $json.agent_prompt }}",
-                    "options": {
-                        "systemMessage": system_prompt,
-                        "maxIterations": 6,
-                    },
-                },
-            },
-            _openrouter_lm_node(OPENROUTER_CRED_NAME, openrouter_cred_id, model_id, [480, 560]),
-            {
-                "name": "elastic_security_query",
-                "type": "@n8n/n8n-nodes-langchain.toolCode",
-                "typeVersion": 1.1,
-                "position": [680, 560],
-                "parameters": {
-                    "name": "elastic_security_query",
-                    "description": "Search Elasticsearch logs-* (last 24h) for host, IP, user, or rule context.",
-                    "language": "javaScript",
-                    "jsCode": tool_elastic_security,
-                },
-            },
-            {
-                "name": "elastic_defend_edr_query",
-                "type": "@n8n/n8n-nodes-langchain.toolCode",
-                "typeVersion": 1.1,
-                "position": [880, 560],
-                "parameters": {
-                    "name": "elastic_defend_edr_query",
-                    "description": "Query Elastic Defend EDR endpoint telemetry (processes, commands, files, sockets).",
-                    "language": "javaScript",
-                    "jsCode": tool_elastic_defend,
-                },
-            },
-            {
-                "name": "opencti_ioc_lookup",
-                "type": "@n8n/n8n-nodes-langchain.toolCode",
-                "typeVersion": 1.1,
-                "position": [1080, 560],
-                "parameters": {
-                    "name": "opencti_ioc_lookup",
-                    "description": "Query OpenCTI GraphQL for indicators and cyber observables.",
-                    "language": "javaScript",
-                    "jsCode": tool_opencti,
-                },
-            },
-            {
-                "name": "Enrich Keep Alert with AI Verdict",
-                "type": "n8n-nodes-base.code",
-                "typeVersion": 2,
-                "position": [1020, 300],
-                "parameters": {"jsCode": apply_verdict_code},
-            },
-            {
-                "name": "Respond AI Triage",
-                "type": "n8n-nodes-base.respondToWebhook",
-                "typeVersion": 1.1,
-                "position": [1280, 300],
-                "parameters": {
-                    "respondWith": "json",
-                    "responseBody": "={{ JSON.stringify($json) }}",
-                    "options": {},
-                },
-            },
-        ],
-        "connections": {
-            "T1 Triage Webhook": {
-                "main": [[{"node": "Load Alert Context (Keep)", "type": "main", "index": 0}]]
-            },
-            "Load Alert Context (Keep)": {
-                "main": [[{"node": "Tier-1 AI Triage Agent", "type": "main", "index": 0}]]
-            },
-            OPENROUTER_CRED_NAME: {
-                "ai_languageModel": [[{"node": "Tier-1 AI Triage Agent", "type": "ai_languageModel", "index": 0}]]
-            },
-            "elastic_security_query": {
-                "ai_tool": [[{"node": "Tier-1 AI Triage Agent", "type": "ai_tool", "index": 0}]]
-            },
-            "elastic_defend_edr_query": {
-                "ai_tool": [[{"node": "Tier-1 AI Triage Agent", "type": "ai_tool", "index": 0}]]
-            },
-            "opencti_ioc_lookup": {
-                "ai_tool": [[{"node": "Tier-1 AI Triage Agent", "type": "ai_tool", "index": 0}]]
-            },
-            "Tier-1 AI Triage Agent": {
-                "main": [[{"node": "Enrich Keep Alert with AI Verdict", "type": "main", "index": 0}]]
-            },
-            "Enrich Keep Alert with AI Verdict": {
-                "main": [[{"node": "Respond AI Triage", "type": "main", "index": 0}]]
             },
         },
     }
@@ -1488,7 +1054,6 @@ let result = {
   action: action || 'unknown',
   fingerprint,
   host: hostName,
-  trigger_ai_triage: false,
 };
 
 try {
@@ -1543,31 +1108,6 @@ try {
       elastic_status: elasticStatus,
       elastic_sync_status: syncLabel,
       elastic_ack: ackResp,
-      trigger_ai_triage: false,
-    };
-  } else if (action === 'ai_retriage') {
-    if (!fingerprint) {
-      throw new Error('fingerprint is required for ai_retriage');
-    }
-    await enrichKeepAlert(fingerprint, {
-      ai_triage_status: `queued (${nowIso})`,
-    });
-    result = {
-      ok: true,
-      action: 'ai_retriage',
-      queued: true,
-      fingerprint,
-      elastic_alert_id: elasticAlertId,
-      name: alertName,
-      severity: String(body.severity || (existingAlert && existingAlert.severity) || 'warning'),
-      host: hostName,
-      source_ip: String(body.source_ip || (existingAlert && existingAlert.source_ip) || ''),
-      dest_ip: String(body.dest_ip || (existingAlert && existingAlert.dest_ip) || ''),
-      user: String(body.user || (existingAlert && existingAlert.user) || ''),
-      mitre_tactic: String(body.mitre_tactic || (existingAlert && existingAlert.mitre_tactic) || ''),
-      mitre_technique: String(body.mitre_technique || (existingAlert && existingAlert.mitre_technique) || ''),
-      description: String(body.description || (existingAlert && existingAlert.description) || ''),
-      trigger_ai_triage: true,
     };
   } else if (action === 'elastic_host_context') {
     const esUrl = ($env.SOC_ELASTIC_URL || 'http://192.168.178.130:9200').replace(/\/$/, '');
@@ -1659,7 +1199,6 @@ try {
       host: hostName,
       host_events_60m: String(totalHits),
       host_context_summary: summaryStr,
-      trigger_ai_triage: false,
     };
   } else if (action === 'contain_host') {
     if (TIER0_PROTECTED.has(shortHost)) {
@@ -1688,7 +1227,6 @@ try {
         host: hostName,
         containment_status: blockedStatus,
         message: `REFUSED: '${hostName}' is a Tier-0 protected host (win-dc01/daybreak/eclipse cannot be auto-contained).`,
-        trigger_ai_triage: false,
       };
     } else {
       const containedStatus = `CONTAINED (safe lab record ${nowIso})`;
@@ -1715,15 +1253,13 @@ try {
         host: hostName,
         containment_status: containedStatus,
         message: `Safe lab containment recorded for ${hostName}`,
-        trigger_ai_triage: false,
       };
     }
   } else {
     result = {
       ok: false,
       action: action || 'missing',
-      error: `Unsupported action '${action}'. Supported: sync_elastic, ai_retriage, elastic_host_context, contain_host`,
-      trigger_ai_triage: false,
+      error: `Unsupported action '${action}'. Supported: sync_elastic, elastic_host_context, contain_host`,
     };
   }
 } catch (err) {
@@ -1733,7 +1269,6 @@ try {
     fingerprint,
     host: hostName,
     error: String(err && err.message ? err.message : err),
-    trigger_ai_triage: false,
   };
 }
 
@@ -1776,49 +1311,6 @@ return [{ json: result }];
                     "options": {},
                 },
             },
-            {
-                "name": "Should Trigger AI Re-Triage",
-                "type": "n8n-nodes-base.if",
-                "typeVersion": 2,
-                "position": [1000, 300],
-                "parameters": {
-                    "conditions": {
-                        "options": {
-                            "caseSensitive": True,
-                            "leftValue": "",
-                            "typeValidation": "strict",
-                        },
-                        "conditions": [
-                            {
-                                "id": "cond-ai-retriage",
-                                "leftValue": "={{ $('Execute Keep Adaptive Response').item.json.trigger_ai_triage }}",
-                                "rightValue": True,
-                                "operator": {
-                                    "type": "boolean",
-                                    "operation": "equals",
-                                },
-                            }
-                        ],
-                        "combinator": "and",
-                    },
-                    "options": {},
-                },
-            },
-            {
-                "name": "Trigger Tier-1 AI Triage",
-                "type": "n8n-nodes-base.httpRequest",
-                "typeVersion": 4.2,
-                "position": [1260, 220],
-                "onError": "continueRegularOutput",
-                "parameters": {
-                    "method": "POST",
-                    "url": f"{n8n_internal_url.rstrip('/')}/webhook/soc-ai-triage",
-                    "sendBody": True,
-                    "specifyBody": "json",
-                    "jsonBody": "={{ JSON.stringify($('Execute Keep Adaptive Response').item.json) }}",
-                    "options": {"timeout": 120000},
-                },
-            },
         ],
         "connections": {
             "Keep Action Webhook": {
@@ -1826,15 +1318,6 @@ return [{ json: result }];
             },
             "Execute Keep Adaptive Response": {
                 "main": [[{"node": "Respond Adaptive Response", "type": "main", "index": 0}]]
-            },
-            "Respond Adaptive Response": {
-                "main": [[{"node": "Should Trigger AI Re-Triage", "type": "main", "index": 0}]]
-            },
-            "Should Trigger AI Re-Triage": {
-                "main": [
-                    [{"node": "Trigger Tier-1 AI Triage", "type": "main", "index": 0}],
-                    [],
-                ]
             },
         },
     }
@@ -2086,7 +1569,7 @@ try {
 
 
 # ---------------------------------------------------------------------------
-# Workflow 05: SOC AI Agent (MCP: DiodeMCP + Keep)
+# Workflow 05: SOC AI Agent (MCP: Full SOC Suite)
 # ---------------------------------------------------------------------------
 
 
@@ -2096,9 +1579,11 @@ def build_wf_soc_ai_agent(
     model_id: str = DEFAULT_LLM_MODEL,
     keep_url: str = KEEP_INTERNAL_URL,
     keep_api_key: str = KEEP_API_KEY,
+    mcp_gateway_base_url: str = MCP_GATEWAY_BASE_URL,
 ) -> dict[str, Any]:
-    """Build Workflow 05: SOC AI Agent wired to DiodeMCP (/soc/mcp) + Keep MCP (/keep/mcp)."""
+    """Build Workflow 05: SOC AI Agent wired to all 9 Homelab SOC MCP endpoints."""
     _ = (keep_url, keep_api_key)
+    gateway = mcp_gateway_base_url.rstrip("/")
 
     nodes: list[dict[str, Any]] = [
         {
@@ -2110,8 +1595,11 @@ def build_wf_soc_ai_agent(
             "parameters": {
                 "public": False,
                 "options": {
-                    "title": "Homelab SOC MCP Agent (DeepSeek V4.1 Flash)",
-                    "subtitle": "Connected live to DiodeMCP (/soc/mcp) & Keep MCP (/keep/mcp)",
+                    "title": "Homelab SOC AI Agent (Full MCP Suite)",
+                    "subtitle": (
+                        "Connected live to Keep, Elastic, Arkime, BloodHound, Homelab SOC, "
+                        "OpenCTI, CAPEv2, Caldera & VECTR MCP"
+                    ),
                 },
             },
         },
@@ -2123,19 +1611,30 @@ def build_wf_soc_ai_agent(
             "parameters": {
                 "options": {
                     "systemMessage": (
-                        "You are Philipp's Homelab SOC AI Agent (DeepSeek V4.1 Flash) with live MCP tool access to:\n"
-                        "1) Keep MCP (/keep/mcp): list/filter alerts, inspect alert details & notes, enrich alerts, "
+                        "You are Philipp's Homelab SOC AI Agent with live MCP tool access to the full 9-endpoint SOC suite:\n"
+                        "1) Keep Alerts (/keep/mcp): list/filter alerts, inspect alert details & notes, enrich alerts, "
                         "append Markdown investigation notes, update alert statuses (auto-syncing to Elastic/Kibana), "
                         "group alerts into Incidents, and trigger n8n adaptive-response workflows "
-                        "(n8n-elastic-host-context, n8n-ai-triage-enrich, n8n-sync-status-to-elastic, n8n-contain-host).\n"
-                        "2) Homelab SOC MCP (/soc/mcp): ClickHouse OCSF telemetry, Detector Bus verdicts, PurpleForge.\n"
-                        "Rules: Always ground answers in live tool output, cite exact alert fingerprints and hostnames, "
-                        "and NEVER attempt to contain Tier-0 hosts (win-dc01, daybreak, eclipse)."
+                        "(n8n-elastic-host-context, n8n-sync-status-to-elastic, n8n-contain-host).\n"
+                        "2) Elastic SIEM (/elastic/mcp): query Elasticsearch logs-* & ECS telemetry, inspect Elastic "
+                        "Security alerts and detection rules, and pivot across host, EDR, and Suricata events.\n"
+                        "3) Arkime PCAP (/arkime/mcp): search full packet capture sessions, inspect flows/connections, "
+                        "and pivot by IP, port, protocol, or timeframe.\n"
+                        "4) BloodHound AD (/bloodhound/mcp): analyze Active Directory attack paths, privilege escalation "
+                        "chains, group memberships, and Tier-0 exposure in corp.soc.lab.\n"
+                        "5) Homelab SOC (/soc/mcp): ClickHouse OCSF telemetry, Detector Bus verdicts, and PurpleForge.\n"
+                        "6) OpenCTI (/opencti/mcp): threat intelligence lookup for STIX observables, IOCs, indicators, "
+                        "threat actors, and MITRE ATT&CK context.\n"
+                        "7) CAPEv2 (/cape/mcp): malware sandbox detonation status, behavioral analysis reports, and extracted IOCs.\n"
+                        "8) Caldera (/caldera/mcp): adversary emulation operations, agents, abilities, and purple-team execution logs.\n"
+                        "9) VECTR (/vectr/mcp): purple-team campaigns, detection coverage tracking, and assessment outcomes.\n"
+                        "Rules: Always ground answers in live tool output, cite exact alert fingerprints, hostnames, and "
+                        "evidence timestamps, and NEVER attempt to contain Tier-0 hosts (win-dc01, daybreak, eclipse)."
                     )
                 }
             },
         },
-        _openrouter_lm_node(OPENROUTER_CRED_NAME, openrouter_cred_id, model_id, [360, 560]),
+        _openrouter_lm_node(OPENROUTER_CRED_NAME, openrouter_cred_id, model_id, [220, 560]),
     ]
 
     connections: dict[str, Any] = {
@@ -2148,54 +1647,35 @@ def build_wf_soc_ai_agent(
     }
 
     if mcp_bearer_cred_id:
-        nodes.append(
-            {
-                "name": "MCP: Homelab SOC (/soc/mcp)",
-                "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
-                "typeVersion": 1.2,
-                "position": [580, 560],
-                "parameters": {
-                    "endpointUrl": "http://192.168.178.129:8800/soc/mcp",
-                    "serverTransport": "httpStreamable",
-                    "authentication": "bearerAuth",
-                },
-                "credentials": {
-                    "httpBearerAuth": {
-                        "id": mcp_bearer_cred_id,
-                        "name": MCP_BEARER_CRED_NAME,
-                    }
-                },
+        for idx, (tool_name, endpoint_path) in enumerate(SOC_MCP_ENDPOINTS):
+            row = idx // 5
+            col = idx % 5
+            pos = [460 + col * 220, 560 + row * 180]
+            nodes.append(
+                {
+                    "name": tool_name,
+                    "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
+                    "typeVersion": 1.2,
+                    "position": pos,
+                    "parameters": {
+                        "endpointUrl": f"{gateway}{endpoint_path}",
+                        "serverTransport": "httpStreamable",
+                        "authentication": "bearerAuth",
+                    },
+                    "credentials": {
+                        "httpBearerAuth": {
+                            "id": mcp_bearer_cred_id,
+                            "name": MCP_BEARER_CRED_NAME,
+                        }
+                    },
+                }
+            )
+            connections[tool_name] = {
+                "ai_tool": [[{"node": "SOC AI Agent", "type": "ai_tool", "index": 0}]]
             }
-        )
-        connections["MCP: Homelab SOC (/soc/mcp)"] = {
-            "ai_tool": [[{"node": "SOC AI Agent", "type": "ai_tool", "index": 0}]]
-        }
-
-        nodes.append(
-            {
-                "name": "MCP: Keep Alerts (/keep/mcp)",
-                "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
-                "typeVersion": 1.2,
-                "position": [820, 560],
-                "parameters": {
-                    "endpointUrl": "http://192.168.178.129:8800/keep/mcp",
-                    "serverTransport": "httpStreamable",
-                    "authentication": "bearerAuth",
-                },
-                "credentials": {
-                    "httpBearerAuth": {
-                        "id": mcp_bearer_cred_id,
-                        "name": MCP_BEARER_CRED_NAME,
-                    }
-                },
-            }
-        )
-        connections["MCP: Keep Alerts (/keep/mcp)"] = {
-            "ai_tool": [[{"node": "SOC AI Agent", "type": "ai_tool", "index": 0}]]
-        }
 
     return {
-        "name": "05 - SOC AI Agent (MCP: DiodeMCP + Keep)",
+        "name": "05 - SOC AI Agent (MCP: Full SOC Suite)",
         "settings": {"executionOrder": "v1"},
         "nodes": nodes,
         "connections": connections,
@@ -2211,19 +1691,11 @@ def build_all_n8n_workflows(
     keep_api_key: str = KEEP_API_KEY,
     n8n_internal_url: str = N8N_INTERNAL_URL,
 ) -> list[dict[str, Any]]:
-    """Build all 6 n8n <-> Keep SOAR workflow specs."""
+    """Build all 5 n8n <-> Keep SOAR workflow specs."""
     return [
         build_wf_elastic_alert_intake(
             keep_url=keep_url,
             keep_api_key=keep_api_key,
-            n8n_internal_url=n8n_internal_url,
-        ),
-        build_wf_t1_ai_triage(
-            openrouter_cred_id=openrouter_cred_id,
-            model_id=model_id,
-            keep_url=keep_url,
-            keep_api_key=keep_api_key,
-            n8n_internal_url=n8n_internal_url,
         ),
         build_wf_keep_adaptive_router(
             keep_url=keep_url,
@@ -2254,7 +1726,7 @@ def build_all_keep_workflows(
     *,
     provider_name: str = KEEP_WEBHOOK_PROVIDER_ID,
 ) -> list[dict[str, str]]:
-    """Build the 4 native Keep YAML workflow specs invoking n8n adaptive responses."""
+    """Build the 3 native Keep YAML workflow specs invoking n8n adaptive responses."""
     provider_ref = f"{{{{ providers.{provider_name} }}}}"
 
     wf_sync_elastic = f"""workflow:
@@ -2279,33 +1751,6 @@ def build_all_keep_workflows(
             elastic_alert_id: "{{{{ alert.elastic_alert_id }}}}"
             name: "{{{{ alert.name }}}}"
             host: "{{{{ alert.host }}}}"
-"""
-
-    wf_ai_triage = f"""workflow:
-  id: n8n-ai-triage-enrich
-  name: n8n-ai-triage-enrich
-  description: On-demand DeepSeek Tier-1 AI triage and Keep alert enrichment via n8n SOAR.
-  triggers:
-    - type: manual
-  actions:
-    - name: n8n-ai-retriage
-      provider:
-        type: webhook
-        config: "{provider_ref}"
-        with:
-          body:
-            action: ai_retriage
-            fingerprint: "{{{{ alert.fingerprint }}}}"
-            elastic_alert_id: "{{{{ alert.elastic_alert_id }}}}"
-            name: "{{{{ alert.name }}}}"
-            severity: "{{{{ alert.severity }}}}"
-            host: "{{{{ alert.host }}}}"
-            source_ip: "{{{{ alert.source_ip }}}}"
-            dest_ip: "{{{{ alert.dest_ip }}}}"
-            user: "{{{{ alert.user }}}}"
-            mitre_tactic: "{{{{ alert.mitre_tactic }}}}"
-            mitre_technique: "{{{{ alert.mitre_technique }}}}"
-            description: "{{{{ alert.description }}}}"
 """
 
     wf_host_context = f"""workflow:
@@ -2349,7 +1794,6 @@ def build_all_keep_workflows(
 
     return [
         {"name": "n8n-sync-status-to-elastic", "yaml": wf_sync_elastic},
-        {"name": "n8n-ai-triage-enrich", "yaml": wf_ai_triage},
         {"name": "n8n-elastic-host-context", "yaml": wf_host_context},
         {"name": "n8n-contain-host", "yaml": wf_contain_host},
     ]
@@ -2404,7 +1848,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(f"[n8n-keep] Missing N8N_API_KEY in {args.env_file} or environment\n")
         return 1
 
-    # 1. Wire & activate n8n workflows (and deactivate legacy IRIS workflows)
+    # 1. Wire & activate n8n workflows (and remove legacy IRIS / DeepSeek T1 workflows)
     n8n_client = N8nClient(args.n8n_url, n8n_api_key)
     openrouter_cred_id = n8n_client.ensure_credential(
         OPENROUTER_CRED_NAME,
@@ -2414,6 +1858,7 @@ def main(argv: list[str] | None = None) -> int:
     mcp_bearer_cred_id = n8n_client.get_existing_credential_id(MCP_BEARER_CRED_NAME)
 
     n8n_client.deactivate_legacy_iris_workflows()
+    n8n_client.delete_legacy_workflows(LEGACY_N8N_WORKFLOW_NAMES)
 
     n8n_specs = build_all_n8n_workflows(
         openrouter_cred_id=openrouter_cred_id,
@@ -2423,10 +1868,15 @@ def main(argv: list[str] | None = None) -> int:
         keep_api_key=keep_api_key,
     )
     for wf in n8n_specs:
-        n8n_client.upsert_workflow(wf, activate=True)
+        n8n_client.upsert_workflow(
+            wf,
+            activate=True,
+            alias_names=WORKFLOW_NAME_ALIASES.get(wf["name"], ()),
+        )
 
-    # 2. Install Keep webhook provider + register/update 4 native Keep YAML workflows
+    # 2. Install Keep webhook provider, remove retired Keep workflows, and register 3 native Keep YAML workflows
     keep_client = KeepClient(args.keep_url, api_key=keep_api_key)
+    keep_client.delete_legacy_workflows(LEGACY_KEEP_WORKFLOW_NAMES)
     keep_client.ensure_webhook_provider(
         provider_name=KEEP_WEBHOOK_PROVIDER_ID,
         webhook_url=f"{N8N_INTERNAL_URL}/webhook/soc-keep-action",

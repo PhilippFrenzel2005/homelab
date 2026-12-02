@@ -122,22 +122,26 @@ def test_tier0_guardrail_protects_dc_and_soc_core() -> None:
 
 def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
     mod = _load_module("wire_n8n_keep", WIRE_SCRIPT)
+    assert not hasattr(mod, "build_wf_t1_ai_triage")
+    assert "07 - Tier-1 AI Triage & Enrich -> Keep" in mod.LEGACY_N8N_WORKFLOW_NAMES
+    assert "n8n-ai-triage-enrich" in mod.LEGACY_KEEP_WORKFLOW_NAMES
+
     workflows = mod.build_all_n8n_workflows(
         openrouter_cred_id="cred-openrouter-test",
         mcp_bearer_cred_id="cred-mcp-test",
         model_id="deepseek/deepseek-v4.1-flash",
     )
-    assert len(workflows) == 6
+    assert len(workflows) == 5
     by_name = {wf["name"]: wf for wf in workflows}
 
+    assert "07 - Tier-1 AI Triage & Enrich -> Keep" not in by_name
     wf1 = by_name["01 - Elastic Security Alert Intake -> Keep"]
-    wf7 = by_name["07 - Tier-1 AI Triage & Enrich -> Keep"]
     wf6 = by_name["06 - Keep Adaptive Response Router (n8n)"]
     wf2 = by_name["02 - Daily YARA & IOC Threat Hunt -> Keep"]
     wf4 = by_name["04 - Sync Alert Status to Kibana Elastic"]
-    wf5 = by_name["05 - SOC AI Agent (MCP: DiodeMCP + Keep)"]
+    wf5 = by_name["05 - SOC AI Agent (MCP: Full SOC Suite)"]
 
-    # 1. Zero DFIR-IRIS, NocoBase, or GRR flow execution references in ANY workflow
+    # 1. Zero DFIR-IRIS, NocoBase, GRR flow execution, or legacy DeepSeek T1 references in ANY workflow
     for wf in workflows:
         serialized = json.dumps(wf)
         lowered = serialized.lower()
@@ -147,6 +151,9 @@ def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
         assert "listprocesses" not in lowered, f"GRR ListProcesses execution must not exist in {wf['name']}"
         assert "netstat" not in lowered, f"GRR Netstat execution must not exist in {wf['name']}"
         assert "/api/v2/clients" not in lowered, f"GRR REST API call must not exist in {wf['name']}"
+        assert "soc-ai-triage" not in lowered, f"Found legacy soc-ai-triage in {wf['name']}"
+        assert "ai_retriage" not in lowered, f"Found legacy ai_retriage in {wf['name']}"
+        assert "n8n-ai-triage-enrich" not in lowered, f"Found legacy n8n-ai-triage-enrich in {wf['name']}"
 
     # 2. Graph connection integrity
     for wf in workflows:
@@ -158,7 +165,7 @@ def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
                     for edge in targets:
                         assert edge["node"] in node_names, f"Unknown target node {edge['node']} in {wf['name']}"
 
-    # 3. Exact webhook paths
+    # 3. Exact webhook paths (zero soc-ai-triage)
     def _webhook_paths(wf: dict[str, Any]) -> set[str]:
         return {
             n["parameters"]["path"]
@@ -167,12 +174,16 @@ def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
         }
 
     assert _webhook_paths(wf1) == {"soc-elastic-alert"}
-    assert _webhook_paths(wf7) == {"soc-ai-triage"}
     assert _webhook_paths(wf6) == {"soc-keep-action"}
     assert _webhook_paths(wf2) == {"soc-yara-hunt"}
     assert _webhook_paths(wf4) == {"soc-elastic-ack"}
 
-    # 4. Workflow 01 pushes to Keep /alerts/event with X-API-KEY and triggers 07
+    # 4. Workflow 01 pushes clean alerts + drilldowns to Keep /alerts/event without calling soc-ai-triage
+    assert [n["name"] for n in wf1["nodes"]] == [
+        "Elastic Alert Webhook",
+        "Push Normalized Alert to Keep",
+        "Respond OK",
+    ]
     wf1_json = json.dumps(wf1)
     for token in (
         "soc-keep-backend:8080",
@@ -183,32 +194,19 @@ def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
         "kibana_discover",
         "arkime_pcap",
         "grr_client",
-        "http://soc-n8n:5678/webhook/soc-ai-triage",
     ):
         assert token in wf1_json, f"Expected {token!r} in Workflow 01"
+    assert "soc-ai-triage" not in wf1_json
 
-    # 5. Workflow 07 runs DeepSeek AI triage, enriches Keep fields + note, auto-resolves FP >= 85%
-    wf7_json = json.dumps(wf7)
-    for token in (
-        "deepseek/deepseek-v4.1-flash",
-        "alerts/enrich",
-        "alerts/enrich/note",
-        "ai_verdict",
-        "ai_confidence",
-        "ai_summary",
-        "ai_recommended_action",
-        "false_positive",
-        "confidence >= 85",
-        "status: 'resolved'",
-        "/webhook/soc-elastic-ack",
-    ):
-        assert token in wf7_json, f"Expected {token!r} in Workflow 07"
-
-    # 6. Workflow 06 supports all 4 adaptive responses + Tier-0 DC guardrail + async ai_retriage
+    # 5. Workflow 06 supports the 3 clean adaptive responses + Tier-0 DC guardrail (no ai_retriage)
+    assert [n["name"] for n in wf6["nodes"]] == [
+        "Keep Action Webhook",
+        "Execute Keep Adaptive Response",
+        "Respond Adaptive Response",
+    ]
     wf6_json = json.dumps(wf6)
     for token in (
         "sync_elastic",
-        "ai_retriage",
         "elastic_host_context",
         "contain_host",
         "elastic_sync_status",
@@ -219,39 +217,79 @@ def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
         "win-dc01",
         "now-60m",
         "/webhook/soc-elastic-ack",
-        "/webhook/soc-ai-triage",
     ):
         assert token in wf6_json, f"Expected {token!r} in Workflow 06"
+    assert "ai_retriage" not in wf6_json
+    assert "soc-ai-triage" not in wf6_json
 
-    # 7. Workflow 02 posts YARA hits into Keep with source yara-hunt
+    # 6. Workflow 02 posts YARA hits directly into Keep with source yara-hunt
     wf2_json = json.dumps(wf2)
     assert "yara-hunt" in wf2_json
     assert "alerts/event" in wf2_json
+    assert "soc-ai-triage" not in wf2_json
 
-    # 8. Workflow 04 uses POST /api/detection_engine/signals/status (Kibana 8.17+)
+    # 7. Workflow 04 uses POST /api/detection_engine/signals/status (Kibana 8.17+)
     wf4_json = json.dumps(wf4)
     assert "method: 'POST'" in wf4_json
     assert "/api/detection_engine/signals/status" in wf4_json
 
-    # 9. Workflow 05 wires Keep MCP (/keep/mcp) and Homelab SOC MCP (/soc/mcp)
-    wf5_json = json.dumps(wf5)
-    assert "MCP: Keep Alerts (/keep/mcp)" in wf5_json
-    assert "http://192.168.178.129:8800/keep/mcp" in wf5_json
-    assert "http://192.168.178.129:8800/soc/mcp" in wf5_json
+    # 8. Workflow 05 wires all 9 SOC MCP endpoints on http://192.168.178.129:8800
+    expected_mcp_nodes = {
+        "MCP: Keep Alerts (/keep/mcp)": "http://192.168.178.129:8800/keep/mcp",
+        "MCP: Elastic SIEM (/elastic/mcp)": "http://192.168.178.129:8800/elastic/mcp",
+        "MCP: Arkime PCAP (/arkime/mcp)": "http://192.168.178.129:8800/arkime/mcp",
+        "MCP: BloodHound AD (/bloodhound/mcp)": "http://192.168.178.129:8800/bloodhound/mcp",
+        "MCP: Homelab SOC (/soc/mcp)": "http://192.168.178.129:8800/soc/mcp",
+        "MCP: OpenCTI (/opencti/mcp)": "http://192.168.178.129:8800/opencti/mcp",
+        "MCP: CAPEv2 (/cape/mcp)": "http://192.168.178.129:8800/cape/mcp",
+        "MCP: Caldera (/caldera/mcp)": "http://192.168.178.129:8800/caldera/mcp",
+        "MCP: VECTR (/vectr/mcp)": "http://192.168.178.129:8800/vectr/mcp",
+    }
+    mcp_nodes = {
+        n["name"]: n
+        for n in wf5["nodes"]
+        if n["type"] == "@n8n/n8n-nodes-langchain.mcpClientTool"
+    }
+    assert len(mcp_nodes) == 9
+    assert set(mcp_nodes.keys()) == set(expected_mcp_nodes.keys())
+    for node_name, expected_url in expected_mcp_nodes.items():
+        node = mcp_nodes[node_name]
+        assert node["parameters"]["endpointUrl"] == expected_url
+        assert node["parameters"]["serverTransport"] == "httpStreamable"
+        assert node["parameters"]["authentication"] == "bearerAuth"
+        assert node["credentials"]["httpBearerAuth"]["name"] == "Homelab MCP Gateway Bearer"
+        assert wf5["connections"][node_name] == {
+            "ai_tool": [[{"node": "SOC AI Agent", "type": "ai_tool", "index": 0}]]
+        }
+
+    agent_node = next(n for n in wf5["nodes"] if n["name"] == "SOC AI Agent")
+    sys_msg = agent_node["parameters"]["options"]["systemMessage"]
+    for path in (
+        "/keep/mcp",
+        "/elastic/mcp",
+        "/arkime/mcp",
+        "/bloodhound/mcp",
+        "/soc/mcp",
+        "/opencti/mcp",
+        "/cape/mcp",
+        "/caldera/mcp",
+        "/vectr/mcp",
+    ):
+        assert path in sys_msg, f"Expected {path} documented in Workflow 05 systemMessage"
 
 
 def test_native_keep_yaml_workflows_parse_cleanly() -> None:
     mod = _load_module("wire_n8n_keep", WIRE_SCRIPT)
     keep_wfs = mod.build_all_keep_workflows()
-    assert len(keep_wfs) == 4
+    assert len(keep_wfs) == 3
     by_name = {w["name"]: yaml.safe_load(w["yaml"]) for w in keep_wfs}
 
     expected = {
         "n8n-sync-status-to-elastic": "sync_elastic",
-        "n8n-ai-triage-enrich": "ai_retriage",
         "n8n-elastic-host-context": "elastic_host_context",
         "n8n-contain-host": "contain_host",
     }
+    assert "n8n-ai-triage-enrich" not in by_name
     assert set(by_name.keys()) == set(expected.keys())
 
     for name, expected_action in expected.items():
@@ -282,6 +320,7 @@ def test_daily_yara_hunt_builds_keep_payload_without_iris() -> None:
     src = YARA_SCRIPT.read_text(encoding="utf-8").lower()
     assert "dfir-iris" not in src
     assert "iris_api_key" not in src
+    assert "soc-ai-triage" not in src
 
     payload = yara_mod._build_keep_alert_payload(
         summary="[YARA/IOC Hunt] 1 hit(s) detected (Suspicious_Reverse_Shell on lin-srv01)",
@@ -307,6 +346,8 @@ def test_cli_dry_run_exits_cleanly(tmp_path: Path, capsys) -> None:
     rc = mod.main(["--dry-run", "--env-file", str(fake_env)])
     assert rc == 0
     out = capsys.readouterr().out
-    assert "Dry-run OK: built 6 n8n workflows + 4 Keep YAML workflows" in out
+    assert "Dry-run OK: built 5 n8n workflows + 3 Keep YAML workflows" in out
     assert "soc-keep-action" in out
     assert "n8n-sync-status-to-elastic" in out
+    assert "soc-ai-triage" not in out
+    assert "n8n-ai-triage-enrich" not in out
