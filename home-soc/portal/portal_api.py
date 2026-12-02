@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import http.client
 import http.cookiejar
+import importlib.util
 import json
 import os
 import re
@@ -16,7 +17,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import importlib.util
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -320,17 +320,12 @@ def _check_elastic(env: dict[str, str]) -> dict[str, Any]:
     return out
 
 
-def _check_nocobase(env: dict[str, str]) -> dict[str, Any]:
+def _check_nocobase(env: dict[str, str] | None = None) -> dict[str, Any]:
     if _WB_DB is not None:
         counts = _WB_DB.get_workbench_counts()
         if counts.get("ok"):
             return counts
-    out: dict[str, Any] = {"ok": False, "cases_count": 0, "alerts_count": 0, "runs_count": 0}
-    code, body = _http_get("http://127.0.0.1:13000/api/app:getInfo", timeout=2.5)
-    if code != 200 or '"version"' not in body:
-        return out
-    out["ok"] = True
-    return out
+    return {"ok": False, "cases_count": 0, "alerts_count": 0, "runs_count": 0}
 
 
 def _check_iris(env: dict[str, str]) -> dict[str, Any]:
@@ -1078,7 +1073,7 @@ def _load_purple_runs_from_clickhouse(limit: int = 12) -> list[dict[str, Any]]:
     pw = env.get("CLICKHOUSE_WRITER_PASSWORD") or os.environ.get("CLICKHOUSE_WRITER_PASSWORD", "")
     if not pw:
         return []
-    auth = base64.b64encode(f"soc_writer:{pw}".encode("utf-8")).decode("ascii")
+    auth = base64.b64encode(f"soc_writer:{pw}".encode()).decode("ascii")
     sql = f"SELECT summary_json FROM soc.purple_runs ORDER BY recorded_dt DESC LIMIT {int(limit)} FORMAT TSVRaw"
     req = urllib.request.Request(
         "http://192.168.178.130:8123/",
@@ -1718,18 +1713,26 @@ _WORKBENCH_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
 WORKBENCH_CACHE_TTL_SEC = 5.0
 
 
-def _ncb_get(ncb_key: str, path: str, timeout: float = 4.0) -> dict[str, Any]:
-    if not ncb_key:
+def _wb_query(path: str) -> dict[str, Any]:
+    """Query the local Postgres workbench collections directly without dead HTTP calls."""
+    if _WB_DB is None:
         return {}
-    req = urllib.request.Request(
-        f"http://127.0.0.1:13000/api/{path.lstrip('/')}",
-        headers={"Authorization": f"Bearer {ncb_key}", "X-Role": "root"},
-        method="GET",
-    )
+    clean = path.lstrip("/")
+    resource, _, query_str = clean.partition("?")
+    if ":" not in resource:
+        return {}
+    collection, action = resource.split(":", 1)
+    query = urllib.parse.parse_qs(query_str, keep_blank_values=False)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+        status, payload = _WB_DB.handle_nocobase_compat(
+            method="GET",
+            collection=collection,
+            action=action,
+            query=query,
+            body=None,
+        )
+        return payload if status == 200 and isinstance(payload, dict) else {}
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError):
         return {}
 
 
@@ -1750,17 +1753,16 @@ def _n8n_get(n8n_key: str, path: str, timeout: float = 4.0) -> dict[str, Any]:
 
 def _fetch_workbench_live() -> dict[str, Any]:
     env = _load_env()
-    ncb_key = env.get("NOCOBASE_API_KEY", "")
     n8n_key = env.get("N8N_API_KEY", "")
 
     with ThreadPoolExecutor(max_workers=10) as pool:
         f_ops = pool.submit(get_cached_ops, force=False)
-        f_cases = pool.submit(_ncb_get, ncb_key, "soc_cases:list?pageSize=200&sort[]=-id")
-        f_alerts = pool.submit(_ncb_get, ncb_key, "soc_alerts:list?pageSize=200&sort[]=-id")
-        f_obs = pool.submit(_ncb_get, ncb_key, "soc_observables:list?pageSize=120&sort[]=-id")
-        f_actions = pool.submit(_ncb_get, ncb_key, "soc_response_actions:list?pageSize=100&sort[]=-id")
-        f_runs = pool.submit(_ncb_get, ncb_key, "soc_automation_runs:list?pageSize=100&sort[]=-id")
-        f_drills = pool.submit(_ncb_get, ncb_key, "soc_drilldown_searches:list?pageSize=30")
+        f_cases = pool.submit(_wb_query, "soc_cases:list?pageSize=200&sort[]=-id")
+        f_alerts = pool.submit(_wb_query, "soc_alerts:list?pageSize=200&sort[]=-id")
+        f_obs = pool.submit(_wb_query, "soc_observables:list?pageSize=120&sort[]=-id")
+        f_actions = pool.submit(_wb_query, "soc_response_actions:list?pageSize=100&sort[]=-id")
+        f_runs = pool.submit(_wb_query, "soc_automation_runs:list?pageSize=100&sort[]=-id")
+        f_drills = pool.submit(_wb_query, "soc_drilldown_searches:list?pageSize=30")
         f_wfs = pool.submit(_n8n_get, n8n_key, "workflows?limit=50")
         f_execs = pool.submit(_n8n_get, n8n_key, "executions?status=running&limit=20")
 
@@ -2179,7 +2181,7 @@ def _parse_iso_age_sec(ts_str: str | None) -> int:
     if not ts_str:
         return 0
     try:
-        dt = datetime.fromisoformat(str(ts_str).replace("Z", "+00:00"))
+        dt = datetime.fromisoformat(str(ts_str))
         return max(0, int((datetime.now(UTC) - dt).total_seconds()))
     except ValueError:
         return 0
@@ -2187,14 +2189,13 @@ def _parse_iso_age_sec(ts_str: str | None) -> int:
 
 def _fetch_ops_desk() -> dict[str, Any]:
     env = _load_env()
-    ncb_key = env.get("NOCOBASE_API_KEY", "")
     n8n_key = env.get("N8N_API_KEY", "")
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         f_ops = pool.submit(get_cached_ops, force=False)
-        f_cases = pool.submit(_ncb_get, ncb_key, "soc_cases:list?pageSize=120&sort[]=-id")
-        f_actions = pool.submit(_ncb_get, ncb_key, "soc_response_actions:list?pageSize=80&sort[]=-id")
-        f_runs = pool.submit(_ncb_get, ncb_key, "soc_automation_runs:list?pageSize=120&sort[]=-id")
+        f_cases = pool.submit(_wb_query, "soc_cases:list?pageSize=120&sort[]=-id")
+        f_actions = pool.submit(_wb_query, "soc_response_actions:list?pageSize=80&sort[]=-id")
+        f_runs = pool.submit(_wb_query, "soc_automation_runs:list?pageSize=120&sort[]=-id")
         f_execs = pool.submit(_n8n_get, n8n_key, "executions?status=running&limit=20")
 
         ops = f_ops.result()
@@ -2790,12 +2791,15 @@ class PortalHandler(BaseHTTPRequestHandler):
             env = _load_env()
             user = env.get("CALDERA_RED_USER", "red")
             pw = env.get("CALDERA_RED_PASSWORD", "admin")
-            raw_rd = (qs.get("redirect") or ["/"])[0]
+            raw_rd = (qs.get("redirect") or [""])[0].strip()
             target = (
                 raw_rd
                 if (
                     raw_rd.startswith("/")
                     and not raw_rd.startswith("//")
+                    and not raw_rd.startswith("/\\")
+                    and "\r" not in raw_rd
+                    and "\n" not in raw_rd
                     and not raw_rd.startswith("/login")
                     and not raw_rd.startswith("/sso")
                 )
@@ -2893,12 +2897,15 @@ class PortalHandler(BaseHTTPRequestHandler):
             iris_base = env.get("IRIS_URL", "http://127.0.0.1:8468").rstrip("/")
             user = env.get("IRIS_ADMIN_USER", "administrator")
             pw = env.get("IRIS_ADMIN_PASSWORD", "")
-            raw_rd = (qs.get("redirect") or ["/"])[0]
+            raw_rd = (qs.get("redirect") or [""])[0].strip()
             target = (
                 raw_rd
                 if (
                     raw_rd.startswith("/")
                     and not raw_rd.startswith("//")
+                    and not raw_rd.startswith("/\\")
+                    and "\r" not in raw_rd
+                    and "\n" not in raw_rd
                     and not raw_rd.startswith("/login")
                     and not raw_rd.startswith("/sso")
                 )
@@ -3160,7 +3167,7 @@ class PortalHandler(BaseHTTPRequestHandler):
                 if _WB_DB:
                     _WB_DB.log_ai_job("soc-analyst", prompt, reply, "completed")
                 self._send_json(200, {"ok": True, "reply": reply})
-            except Exception as exc:
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, IndexError, TypeError) as exc:
                 self._send_json(502, {"ok": False, "error": str(exc)[:300]})
             return
 
@@ -3171,7 +3178,8 @@ class PortalHandler(BaseHTTPRequestHandler):
             if _WB_DB is None:
                 self._send_json(503, {"ok": False, "error": "DB unavailable"})
                 return
-            import random, uuid as _uuid
+            import random
+            import uuid as _uuid
             body = self._read_json_body() or {}
             diff = str(body.get("difficulty") or "L1").upper()
             pools = {

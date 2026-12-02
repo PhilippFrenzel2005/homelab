@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from datetime import UTC, datetime, timedelta
@@ -19,6 +20,41 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+
+_FRAC_RE = re.compile(r"\.(\d+)(?=(?:[Zz]|[+-]\d{2}:\d{2})?$)")
+
+
+def parse_iso_timestamp(ts: str) -> tuple[datetime, int] | None:
+    """Parse an ISO-8601 timestamp into a sortable `(utc_datetime_sec, nanoseconds)` tuple.
+
+    Handles variable-length fractional seconds (e.g. `.2Z`, `.234Z`, `.2021909Z`)
+    and arbitrary UTC offsets without lexicographical string comparison bugs.
+    """
+    if not ts:
+        return None
+    raw = ts.strip()
+    ns = 0
+    m = _FRAC_RE.search(raw)
+    if m:
+        ns = int((m.group(1) + "000000000")[:9])
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return (dt.astimezone(UTC).replace(microsecond=0), ns)
+
+
+def is_newer_timestamp(candidate: str, current: str) -> bool:
+    """Return True iff ISO-8601 `candidate` represents a strictly newer instant than `current`."""
+    cand_key = parse_iso_timestamp(candidate)
+    if cand_key is None:
+        return False
+    curr_key = parse_iso_timestamp(current)
+    if curr_key is None:
+        return True
+    return cand_key > curr_key
 
 ENV_PATH = Path("/srv/soc/.env")
 DEFAULT_CURSOR_PATH = Path("/srv/soc/data/elastic_ocsf_cursor.json")
@@ -253,6 +289,7 @@ def run_once(
     cursor_path: Path,
     batch_size: int = 250,
     max_batches: int = 10,
+    skip_bus: bool = False,
 ) -> int:
     last_ts = _load_cursor(cursor_path)
     total_written = 0
@@ -268,12 +305,15 @@ def run_once(
             rows: list[dict[str, Any]] = []
             bus_events: list[dict[str, Any]] = []
             newest_ts = last_ts
+            newest_key = parse_iso_timestamp(last_ts)
 
             for h in hits:
                 src = h.get("_source") or {}
                 ts = str(src.get("@timestamp") or "")
-                if ts and ts > newest_ts:
+                ts_key = parse_iso_timestamp(ts)
+                if ts_key is not None and (newest_key is None or ts_key > newest_key):
                     newest_ts = ts
+                    newest_key = ts_key
                 row = ecs_doc_to_ocsf_row(str(h.get("_id") or ""), src)
                 rows.append(row)
                 if row["class_name"] in ("process_activity", "file_activity", "network_activity") and (
@@ -308,7 +348,7 @@ def run_once(
             )
             ch_resp.raise_for_status()
 
-            if bus_events:
+            if bus_events and not skip_bus:
                 for i in range(0, len(bus_events), 50):
                     try:
                         bus_client.post(f"{bus_url.rstrip('/')}/v1/ingest", json=bus_events[i : i + 50])
@@ -329,6 +369,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--once", action="store_true", help="Run one sync cycle and exit")
     parser.add_argument("--interval", type=float, default=15.0, help="Polling interval in seconds")
     parser.add_argument("--batch-size", type=int, default=250, help="Documents per Elasticsearch/ClickHouse batch")
+    parser.add_argument("--max-batches", type=int, default=0, help="Max batches per cycle (0 = default)")
+    parser.add_argument("--skip-bus", action="store_true", help="Skip forwarding to detector bus (useful for historical catch-up)")
     parser.add_argument("--cursor", type=Path, default=DEFAULT_CURSOR_PATH)
     args = parser.parse_args(argv)
 
@@ -350,7 +392,8 @@ def main(argv: list[str] | None = None) -> int:
             bus_url=bus_url,
             cursor_path=args.cursor,
             batch_size=args.batch_size,
-            max_batches=20,
+            max_batches=args.max_batches or 20,
+            skip_bus=args.skip_bus,
         )
         print(f"[elastic-to-ocsf] Synced {n} ECS events -> ClickHouse OCSF & Detector Bus", flush=True)
         return 0
@@ -366,7 +409,7 @@ def main(argv: list[str] | None = None) -> int:
                 bus_url=bus_url,
                 cursor_path=args.cursor,
                 batch_size=args.batch_size,
-                max_batches=8,
+                max_batches=args.max_batches or 20,
             )
             if n > 0:
                 print(f"[elastic-to-ocsf] Forwarded {n} ECS events -> ClickHouse OCSF", flush=True)

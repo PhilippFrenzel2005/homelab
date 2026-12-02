@@ -23,10 +23,21 @@ from pathlib import Path
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
-TABLES: tuple[tuple[str, str, str], ...] = (
-    ("ocsf_events", "time_dt", "host_name, class_name, time_dt, event_uid"),
-    ("detector_verdicts", "created_dt", "host_name, severity, created_dt, verdict_id"),
+# (table_name, timestamp_column, chunk_by_hour)
+TABLES: tuple[tuple[str, str, bool], ...] = (
+    ("ocsf_events", "time_dt", True),
+    ("detector_verdicts", "created_dt", False),
 )
+
+HOURLY_AUTO_THRESHOLD = 100_000
+
+# ClickHouse `soc_reader` runs in `readonly=1` mode, which rejects execution-tuning
+# query settings (e.g. `max_threads`, `max_bytes_before_external_sort`) with Code 164.
+# Staying under ClickHouse's 1 GiB RAM limit is achieved by exporting hourly chunks
+# without a global `ORDER BY` and streaming each Parquet response directly to disk.
+PARQUET_CH_PARAMS: dict[str, str] = {
+    "output_format_parquet_compression_method": "zstd",
+}
 
 
 def load_env_file(env_path: Path) -> dict[str, str]:
@@ -62,13 +73,13 @@ def resolve_clickhouse_auth(env_file: Path) -> tuple[str, str, str]:
     return url, user, password
 
 
-def ch_query_bytes(
+def _build_ch_request(
     base_url: str,
     user: str,
     password: str,
     sql: str,
     params: dict[str, str] | None = None,
-) -> bytes:
+) -> urllib.request.Request:
     parsed = urllib.parse.urlsplit(base_url)
     query_dict = dict(urllib.parse.parse_qsl(parsed.query))
     if params:
@@ -85,8 +96,42 @@ def ch_query_bytes(
     req = urllib.request.Request(full_url, data=sql.encode("utf-8"), method="POST")
     token = base64.b64encode(f"{user}:{password}".encode()).decode("ascii")
     req.add_header("Authorization", f"Basic {token}")
-    with urllib.request.urlopen(req, timeout=120) as resp:
+    return req
+
+
+def ch_query_bytes(
+    base_url: str,
+    user: str,
+    password: str,
+    sql: str,
+    params: dict[str, str] | None = None,
+    timeout: int = 120,
+) -> bytes:
+    req = _build_ch_request(base_url, user, password, sql, params=params)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read()
+
+
+def ch_query_to_file(
+    base_url: str,
+    user: str,
+    password: str,
+    sql: str,
+    out_path: Path,
+    params: dict[str, str] | None = None,
+    timeout: int = 300,
+) -> int:
+    """Stream ClickHouse HTTP query output directly to disk in 1 MiB chunks."""
+    req = _build_ch_request(base_url, user, password, sql, params=params)
+    written = 0
+    with urllib.request.urlopen(req, timeout=timeout) as resp, out_path.open("wb") as handle:
+        while True:
+            chunk = resp.read(1024 * 1024)
+            if not chunk:
+                break
+            handle.write(chunk)
+            written += len(chunk)
+    return written
 
 
 def sha256_file(path: Path) -> str:
@@ -95,6 +140,38 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def fetch_hourly_counts(
+    base_url: str,
+    user: str,
+    password: str,
+    table: str,
+    ts_col: str,
+    target_date: str,
+) -> dict[int, int]:
+    sql = (
+        f"SELECT toHour({ts_col}) AS hr, count() AS cnt FROM soc.{table} "
+        f"WHERE toDate({ts_col}) = toDate({{p_date:String}}) "
+        f"GROUP BY hr ORDER BY hr FORMAT TabSeparated"
+    )
+    raw = ch_query_bytes(
+        base_url,
+        user,
+        password,
+        sql,
+        params={"param_p_date": target_date},
+    ).decode("utf-8")
+    counts: dict[int, int] = {}
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        hr_str, cnt_str = line.split("\t", 1)
+        cnt = int(cnt_str)
+        if cnt > 0:
+            counts[int(hr_str)] = cnt
+    return counts
 
 
 def export_partition(
@@ -120,45 +197,72 @@ def export_partition(
 
     with tempfile.TemporaryDirectory(prefix=f"ocsf_parquet_{target_date}_") as tmp_dir:
         stage = Path(tmp_dir)
-        for table, ts_col, order_cols in TABLES:
-            count_sql = (
-                f"SELECT count() FROM soc.{table} "
-                f"WHERE toDate({ts_col}) = toDate({{p_date:String}}) FORMAT TabSeparated"
+        for table, ts_col, default_chunk_by_hour in TABLES:
+            hourly_counts = fetch_hourly_counts(
+                base_url, user, password, table, ts_col, target_date
             )
-            count_raw = ch_query_bytes(
-                base_url,
-                user,
-                password,
-                count_sql,
-                params={"param_p_date": target_date},
+            row_count = sum(hourly_counts.values())
+            use_hourly = (
+                (default_chunk_by_hour or row_count > HOURLY_AUTO_THRESHOLD)
+                and bool(hourly_counts)
             )
-            row_count = int(count_raw.decode("utf-8").strip() or "0")
 
-            export_sql = (
-                f"SELECT * FROM soc.{table} "
-                f"WHERE toDate({ts_col}) = toDate({{p_date:String}}) "
-                f"ORDER BY {order_cols} FORMAT Parquet"
-            )
-            parquet_bytes = ch_query_bytes(
-                base_url,
-                user,
-                password,
-                export_sql,
-                params={
+            if use_hourly:
+                chunk_files: list[dict[str, object]] = []
+                total_bytes = 0
+                for hour in sorted(hourly_counts):
+                    out_file = stage / f"{table}_h{hour:02d}.parquet"
+                    export_sql = (
+                        f"SELECT * FROM soc.{table} "
+                        f"WHERE toDate({ts_col}) = toDate({{p_date:String}}) "
+                        f"AND toHour({ts_col}) = {{p_hour:UInt8}} "
+                        f"FORMAT Parquet"
+                    )
+                    params = {
+                        **PARQUET_CH_PARAMS,
+                        "param_p_date": target_date,
+                        "param_p_hour": str(hour),
+                    }
+                    nbytes = ch_query_to_file(
+                        base_url, user, password, export_sql, out_file, params=params
+                    )
+                    total_bytes += nbytes
+                    chunk_files.append(
+                        {
+                            "hour": hour,
+                            "file": out_file.name,
+                            "rows": hourly_counts[hour],
+                            "bytes": nbytes,
+                            "sha256": sha256_file(out_file),
+                        }
+                    )
+                tables_meta[table] = {
+                    "chunked_by_hour": True,
+                    "files": chunk_files,
+                    "rows": row_count,
+                    "bytes": total_bytes,
+                }
+            else:
+                out_file = stage / f"{table}.parquet"
+                export_sql = (
+                    f"SELECT * FROM soc.{table} "
+                    f"WHERE toDate({ts_col}) = toDate({{p_date:String}}) "
+                    f"FORMAT Parquet"
+                )
+                params = {
+                    **PARQUET_CH_PARAMS,
                     "param_p_date": target_date,
-                    "output_format_parquet_compression_method": "zstd",
-                },
-            )
-
-            out_file = stage / f"{table}.parquet"
-            out_file.write_bytes(parquet_bytes)
-
-            tables_meta[table] = {
-                "file": out_file.name,
-                "rows": row_count,
-                "bytes": out_file.stat().st_size,
-                "sha256": sha256_file(out_file),
-            }
+                }
+                nbytes = ch_query_to_file(
+                    base_url, user, password, export_sql, out_file, params=params
+                )
+                tables_meta[table] = {
+                    "chunked_by_hour": False,
+                    "file": out_file.name,
+                    "rows": row_count,
+                    "bytes": nbytes,
+                    "sha256": sha256_file(out_file),
+                }
 
         manifest["tables"] = tables_meta
         manifest_path = stage / "manifest.json"

@@ -3,706 +3,791 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>soc.frenzel.lol</title>
+<title>Home SOC — soc.frenzel.lol</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23ffffff%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Crect width=%2724%27 height=%2724%27 rx=%276%27 fill=%27%2309090d%27 stroke=%27none%27/%3E%3Cpath d=%27M12 20s7-3.5 7-8.8V5.5L12 3 5 5.5v5.7C5 16.5 12 20 12 20z%27/%3E%3C/svg%3E">
 <style>
   :root {
     --bg: #050507;
-    --sidebar: #09090d;
     --surface: #0d0e14;
     --surface-2: #13151f;
     --border: rgba(255, 255, 255, 0.08);
-    --border-hi: rgba(255, 255, 255, 0.18);
+    --border-hi: rgba(255, 255, 255, 0.19);
     --text: #fafafa;
     --muted: #a1a1aa;
     --dim: #71717a;
-    --blue: #60a5fa;
     --green: #4ade80;
     --amber: #fbbf24;
     --red: #f87171;
-    --purple: #c084fc;
     --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   }
+
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); -webkit-font-smoothing: antialiased; }
-  .shell { display: grid; grid-template-columns: 254px 1fr; min-height: 100vh; }
-  @media (max-width: 960px) { .shell { grid-template-columns: 1fr; } .sidebar { display: none; } }
+  html, body {
+    margin: 0;
+    min-height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 44px 24px 64px;
+    background-image: radial-gradient(760px 340px at 50% -60px, rgba(96, 165, 250, 0.07), transparent 70%);
+  }
 
-  /* Left Navigation Rail */
-  .sidebar {
-    background: var(--sidebar); border-right: 1px solid var(--border);
-    padding: 16px 13px 18px; display: flex; flex-direction: column; gap: 14px;
-    position: sticky; top: 0; height: 100vh; overflow-y: auto;
-  }
-  .brand { display: flex; align-items: center; gap: 10px; padding: 4px 6px; }
-  .mark {
-    width: 28px; height: 28px; border-radius: 8px;
-    background: linear-gradient(180deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.04) 100%);
-    border: 1px solid rgba(255,255,255,0.16); color: #fff;
-    display: grid; place-items: center; flex-shrink: 0;
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.15);
-  }
-  .brand-name { font-family: var(--mono); font-weight: 650; font-size: 0.9rem; letter-spacing: -0.02em; color: #fff; }
-  .back-lab {
-    font-family: var(--mono); font-size: 11px; color: var(--muted); text-decoration: none;
-    padding: 5px 10px; border-radius: 7px; border: 1px solid var(--border); background: rgba(255,255,255,0.02);
-    display: flex; align-items: center; justify-content: space-between; transition: all 0.14s;
-  }
-  .back-lab:hover { color: #fff; border-color: var(--border-hi); background: rgba(255,255,255,0.05); }
-
-  .cmd-trigger {
+  .wrap {
     width: 100%;
-    background: linear-gradient(180deg, rgba(255,255,255,0.045) 0%, rgba(255,255,255,0.015) 100%);
-    border: 1px solid rgba(255,255,255,0.11);
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.06), 0 4px 14px rgba(0,0,0,0.35);
-    color: var(--muted); border-radius: 9px; padding: 7px 10px;
-    display: flex; justify-content: space-between; align-items: center; gap: 8px;
-    font-size: 12.5px; cursor: pointer; transition: all 0.16s ease;
+    max-width: 1120px;
+    display: flex;
+    flex-direction: column;
+    gap: 32px;
   }
-  .cmd-trigger:hover {
-    border-color: rgba(255,255,255,0.24);
-    background: linear-gradient(180deg, rgba(255,255,255,0.07) 0%, rgba(255,255,255,0.03) 100%);
+
+  /* Header */
+  .head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+  }
+  .mark {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.04) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.16);
     color: #fff;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15);
   }
-  .cmd-left { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
-  .cmd-prompt { color: var(--dim); font-family: var(--mono); font-size: 12px; font-weight: 700; }
-  .cmd-trigger:hover .cmd-prompt { color: var(--blue); }
-  .kbd-pair { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; }
-  .kbd {
-    font-family: var(--mono); font-size: 10px; font-weight: 600; line-height: 1;
-    padding: 3px 5px; border-radius: 5px;
-    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12);
-    border-bottom-width: 2px; color: #d4d4d8;
+  .brand-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
-
-  .nav-group-lbl {
-    font-size: 10px; text-transform: uppercase; letter-spacing: 0.085em;
-    color: var(--dim); padding: 0 9px; margin-bottom: 4px; font-weight: 650;
+  .brand h1 {
+    margin: 0;
+    font-size: 1.32rem;
+    font-weight: 680;
+    letter-spacing: -0.03em;
+    line-height: 1.15;
   }
-  .nav-list { display: flex; flex-direction: column; gap: 1.5px; }
-  .nav-btn {
-    width: 100%; text-align: left; background: transparent; border: none; color: var(--muted);
-    padding: 6.5px 9px; border-radius: 7px; font-size: 12.7px; font-weight: 500;
-    cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 6px;
-    text-decoration: none; transition: background 0.12s, color 0.12s;
-  }
-  .nav-btn:hover { background: rgba(255,255,255,0.05); color: var(--text); }
-  .nav-btn.active { background: rgba(255,255,255,0.09); color: #fff; font-weight: 600; }
-  .nav-lbl { display: inline-flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .nav-count { font-family: var(--mono); font-size: 10.5px; color: var(--dim); flex-shrink: 0; }
-
-  .sidebar-foot {
-    margin-top: auto; padding: 9px 10px; border-radius: 9px; background: var(--surface);
-    border: 1px solid var(--border); font-size: 12px; display: flex; align-items: center; gap: 9px;
-  }
-  .avatar {
-    width: 25px; height: 25px; border-radius: 99px; background: linear-gradient(135deg, #3b82f6, #8b5cf6);
-    display: grid; place-items: center; font-size: 10.5px; font-weight: 700; flex-shrink: 0;
-  }
-
-  /* Main Area */
-  .main { display: flex; flex-direction: column; min-width: 0; }
-  .topbar {
-    position: sticky; top: 0; z-index: 40;
-    background: rgba(5, 5, 7, 0.85); backdrop-filter: blur(12px);
-    border-bottom: 1px solid var(--border);
-    padding: 13px 26px; display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap;
-  }
-  .page-title { font-size: 0.96rem; font-weight: 600; letter-spacing: -0.01em; display: flex; align-items: center; gap: 10px; }
-  .sync-meta { font-family: var(--mono); font-size: 11px; color: var(--dim); }
-  .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-
-  .btn {
-    background: var(--surface); border: 1px solid var(--border); color: var(--text);
-    border-radius: 7px; padding: 6px 11px; font-size: 12.5px; font-weight: 500;
-    cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: all 0.14s;
+  .back-link {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--dim);
     text-decoration: none;
+    transition: color 0.15s;
   }
-  .btn:hover { border-color: var(--border-hi); background: var(--surface-2); }
-  .btn.primary { background: #fff; color: #050507; border-color: #fff; font-weight: 600; }
-  .btn.primary:hover { opacity: 0.9; }
-  .btn.sm { padding: 4px 8px; font-size: 11.5px; }
-  .btn.xs { padding: 3px 7px; font-size: 11px; border-radius: 6px; }
-  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; background: var(--dim); flex-shrink: 0; }
-  .dot.ok { background: var(--green); box-shadow: 0 0 8px rgba(74,222,128,0.65); }
-  .dot.warn { background: var(--amber); box-shadow: 0 0 7px rgba(251,191,36,0.5); }
+  .back-link:hover { color: var(--text); }
+
+  .head-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .pill {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 6px 11px;
+    border-radius: 99px;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    line-height: 1;
+  }
+  .pill-btn {
+    cursor: pointer;
+    font-family: var(--mono);
+    transition: border-color 0.15s, background 0.15s, color 0.15s;
+  }
+  .pill-btn:hover {
+    border-color: var(--border-hi);
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .kbd {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1;
+    padding: 3px 5px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    color: #d4d4d8;
+  }
+
+  /* Status Dots */
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--dim);
+    flex-shrink: 0;
+    display: inline-block;
+  }
+  .dot.ok { background: var(--green); box-shadow: 0 0 8px rgba(74, 222, 128, 0.55); }
+  .dot.warn { background: var(--amber); box-shadow: 0 0 7px rgba(251, 191, 36, 0.5); }
   .dot.err { background: var(--red); }
 
-  .content { padding: 24px 26px 48px; max-width: 1420px; width: 100%; }
-
-  /* KPI Strip */
-  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 12px; margin-bottom: 18px; }
-  .kpi {
-    background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 15px 17px;
-    display: flex; flex-direction: column; gap: 3px;
+  /* Section Labels */
+  .sec-lbl {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--dim);
+    margin: 0 0 12px 2px;
   }
-  .kpi-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-  .kpi-lbl { font-size: 11.5px; color: var(--dim); font-weight: 550; }
-  .kpi-link { font-family: var(--mono); font-size: 10.5px; color: var(--blue); text-decoration: none; }
-  .kpi-link:hover { text-decoration: underline; }
-  .kpi-val { font-size: 1.58rem; font-weight: 680; letter-spacing: -0.03em; margin: 3px 0 2px; font-variant-numeric: tabular-nums; }
-  .kpi-sub { font-size: 11.8px; color: var(--muted); }
 
-  /* Section */
-  .view-sec { display: none; }
-  .view-sec.active { display: block; }
-  .sec-title { font-size: 12px; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: 0.065em; margin: 0; }
-
-  /* Interactive Topology Map */
-  .topo-shell {
-    position: relative;
-    background:
-      radial-gradient(640px 260px at 18% 50%, rgba(96, 165, 250, 0.06), transparent 70%),
-      radial-gradient(620px 320px at 84% 50%, rgba(74, 222, 128, 0.055), transparent 70%),
-      radial-gradient(rgba(255,255,255,0.045) 1px, transparent 1px),
-      var(--surface);
-    background-size: auto, auto, 22px 22px, auto;
-    border: 1px solid var(--border); border-radius: 14px;
-    padding: 18px 20px 22px; margin-bottom: 16px; overflow: hidden;
-  }
-  .topo-head {
-    display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
-    margin-bottom: 16px; position: relative; z-index: 2;
-  }
-  .topo-legend { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
-  .topo-legend span { display: inline-flex; align-items: center; gap: 5px; }
-  .leg-line { width: 14px; height: 2px; border-radius: 2px; display: inline-block; }
-
-  .topo-stage {
-    position: relative;
+  /* 4-KPI Summary Strip */
+  .kpi-grid {
     display: grid;
-    grid-template-columns: minmax(245px, 1.05fr) minmax(245px, 1.05fr) minmax(300px, 1.35fr);
-    gap: 48px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .kpi {
+    text-decoration: none;
+    color: inherit;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.03) 0%, rgba(255, 255, 255, 0.008) 100%), var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    transition: border-color 0.15s, background 0.15s, transform 0.15s;
+  }
+  a.kpi:hover {
+    border-color: var(--border-hi);
+    background: var(--surface-2);
+    transform: translateY(-2px);
+  }
+  .kpi-top {
+    display: flex;
+    justify-content: space-between;
     align-items: center;
+    gap: 8px;
   }
-  @media (max-width: 1180px) {
-    .topo-stage { grid-template-columns: 1fr; gap: 18px; }
-    .topo-svg { display: none; }
+  .kpi-lbl {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted);
   }
-  .topo-svg {
-    position: absolute; inset: 0; width: 100%; height: 100%;
-    pointer-events: none; z-index: 1; overflow: visible;
+  .kpi-arrow {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--dim);
+    transition: transform 0.15s, color 0.15s;
   }
-  .topo-col {
-    display: flex; flex-direction: column; gap: 11px; position: relative; z-index: 2;
+  a.kpi:hover .kpi-arrow {
+    color: #fff;
+    transform: translate(2px, -2px);
   }
-  .topo-tier-lbl {
-    font-family: var(--mono); font-size: 10px; font-weight: 700; text-transform: uppercase;
-    letter-spacing: 0.09em; color: var(--dim); display: flex; justify-content: space-between; align-items: center;
-    padding: 0 2px;
+  .kpi-val {
+    font-size: 1.24rem;
+    font-weight: 650;
+    letter-spacing: -0.025em;
+    color: #fff;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .kpi-sub {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .kpi-sub.warn { color: var(--amber); }
+
+  /* Card Grids */
+  .grid-4 {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
   }
 
-  .t-node {
-    background: rgba(9, 10, 15, 0.92);
-    border: 1px solid rgba(255,255,255,0.1);
-    border-radius: 11px; padding: 13px 14px;
-    display: flex; flex-direction: column; gap: 9px;
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.06), 0 10px 28px rgba(0,0,0,0.45);
-    transition: border-color 0.16s, transform 0.16s, box-shadow 0.16s;
+  .card {
+    text-decoration: none;
+    color: inherit;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.032) 0%, rgba(255, 255, 255, 0.008) 100%), var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px 18px 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    transition: border-color 0.15s, background 0.15s, transform 0.15s;
   }
-  .t-node:hover {
-    border-color: rgba(255,255,255,0.24);
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.1), 0 14px 32px rgba(0,0,0,0.6);
+  .card:hover {
+    border-color: var(--border-hi);
+    background: var(--surface-2);
+    transform: translateY(-2px);
   }
-  .t-node.accent-blue { border-color: rgba(96, 165, 250, 0.25); }
-  .t-node.accent-blue:hover { border-color: rgba(96, 165, 250, 0.5); }
-  .t-node.accent-purple { border-color: rgba(192, 132, 252, 0.28); }
-  .t-node.accent-purple:hover { border-color: rgba(192, 132, 252, 0.55); }
-  .t-node.accent-green { border-color: rgba(74, 222, 128, 0.24); }
-  .t-node.accent-green:hover { border-color: rgba(74, 222, 128, 0.5); }
-
-  .t-node-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-  .t-node-title { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 13.5px; color: #fff; }
-  .t-node-ip { font-family: var(--mono); font-size: 10.8px; color: var(--dim); margin-top: 2px; }
-  .t-node-sub { font-size: 11.8px; color: var(--muted); line-height: 1.38; }
-
-  .chip-row { display: flex; flex-wrap: wrap; gap: 5px; }
-  .chip {
-    display: inline-flex; align-items: center; gap: 5px;
-    font-family: var(--mono); font-size: 10.6px; color: #e4e4e7;
-    background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.09);
-    padding: 3.5px 7.5px; border-radius: 6px; text-decoration: none; cursor: pointer;
-    transition: all 0.13s;
+  .card.primary {
+    padding: 20px 20px 17px;
+    border-radius: 13px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0.012) 100%), var(--surface);
   }
-  .chip:hover { background: rgba(255,255,255,0.1); border-color: rgba(255,255,255,0.24); color: #fff; }
-  .chip.static { cursor: default; color: var(--muted); background: rgba(255,255,255,0.025); }
-  .chip.static:hover { background: rgba(255,255,255,0.025); border-color: rgba(255,255,255,0.09); color: var(--muted); }
-  .chip.grr { border-color: rgba(74,222,128,0.28); color: #bbf7d0; background: rgba(74,222,128,0.08); }
-  .chip.grr:hover { border-color: rgba(74,222,128,0.55); background: rgba(74,222,128,0.16); color: #fff; }
-  .chip.rdp { border-color: rgba(96,165,250,0.28); color: #bfdbfe; background: rgba(96,165,250,0.08); }
-  .chip.rdp:hover { border-color: rgba(96,165,250,0.55); background: rgba(96,165,250,0.16); color: #fff; }
-
-  .bridge-box {
-    background: rgba(13, 15, 23, 0.95);
-    border: 1px dashed rgba(251, 191, 36, 0.35);
-    border-radius: 10px; padding: 10px 12px;
-    display: flex; flex-direction: column; gap: 7px;
+  .card.compact {
+    padding: 16px 17px 14px;
+    gap: 9px;
+    border-radius: 11px;
   }
-  .bridge-box.airgap { border-color: rgba(74, 222, 128, 0.4); }
-  .bridge-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 
-  .vm-node {
-    padding: 11px 13px; gap: 7px;
+  .card-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
   }
-  .vm-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .t-bar { display: flex; gap: 10px; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
-
-  @keyframes dashFlow {
-    from { stroke-dashoffset: 24; }
-    to { stroke-dashoffset: 0; }
+  .card-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
   }
-  .flow-line { stroke-dasharray: 5 7; animation: dashFlow 1.6s linear infinite; }
-  .flow-line-slow { stroke-dasharray: 4 8; animation: dashFlow 2.4s linear infinite; }
-
-  /* Surfaces & Secondary Stats */
-  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; overflow: hidden; }
-  .card-pad { padding: 16px 18px; }
-  .split-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-  @media (max-width: 980px) { .split-2 { grid-template-columns: 1fr; } }
-
-  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-  th {
-    text-align: left; font-size: 11px; font-weight: 600; color: var(--dim);
-    text-transform: uppercase; letter-spacing: 0.06em; padding: 10px 14px;
-    border-bottom: 1px solid var(--border); background: rgba(255,255,255,0.015);
+  .ico {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    display: grid;
+    place-items: center;
+    color: #fff;
+    flex-shrink: 0;
   }
-  td { padding: 10px 14px; border-bottom: 1px solid rgba(255,255,255,0.045); vertical-align: top; }
-  tr:last-child td { border-bottom: none; }
-  .mono { font-family: var(--mono); }
-
-  .sev-pill {
-    font-family: var(--mono); font-size: 11px; font-weight: 600;
-    padding: 3px 8px; border-radius: 6px; display: inline-flex; align-items: center; gap: 5px;
+  .card.compact .ico {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
   }
-  .sev-critical { background: rgba(248,113,113,0.14); color: #fca5a5; border: 1px solid rgba(248,113,113,0.22); }
-  .sev-high { background: rgba(251,191,36,0.13); color: #fde68a; border: 1px solid rgba(251,191,36,0.22); }
-  .sev-medium { background: rgba(96,165,250,0.13); color: #93c5fd; border: 1px solid rgba(96,165,250,0.22); }
-  .sev-low { background: rgba(161,161,170,0.12); color: #d4d4d8; border: 1px solid rgba(161,161,170,0.2); }
-
-  /* Endpoints & GRR DFIR */
-  .ep-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
-  .ep-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
-  .ep-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-  .grr-flows { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.06); }
-  .grr-flow-row {
-    display: flex; justify-content: space-between; align-items: center; gap: 8px;
-    font-size: 11.5px; padding: 4px 6px; border-radius: 6px; background: rgba(255,255,255,0.025);
+  .title {
+    font-size: 0.98rem;
+    font-weight: 630;
+    letter-spacing: -0.02em;
+    color: #fff;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-  .grr-flow-row:hover { background: rgba(255,255,255,0.055); }
-  .pill { font-family: var(--mono); font-size: 10.8px; padding: 2px 7px; border-radius: 5px; background: rgba(255,255,255,0.05); color: var(--muted); display: inline-flex; align-items: center; gap: 5px; }
-  .pill.ok { color: #86efac; background: rgba(74,222,128,0.1); }
-  .pill.warn { color: #fde68a; background: rgba(251,191,36,0.12); }
+  .card.compact .title { font-size: 0.93rem; }
+  .domain {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--dim);
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .arrow {
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--dim);
+    transition: transform 0.15s, color 0.15s;
+    flex-shrink: 0;
+  }
+  .card:hover .arrow {
+    color: #fff;
+    transform: translate(2px, -2px);
+  }
 
-  /* Sparkline */
-  .spark { display: flex; align-items: flex-end; gap: 3px; height: 46px; padding-top: 6px; }
-  .spark-b { flex: 1; background: rgba(255,255,255,0.2); border-radius: 2px; min-height: 3px; }
-  .spark-b.hi { background: #fff; }
+  .desc {
+    margin: 0;
+    font-size: 12.8px;
+    color: var(--muted);
+    line-height: 1.45;
+    flex: 1;
+  }
+  .card.compact .desc { font-size: 12.4px; }
 
-  /* Pipelines & Hosts */
-  .pipe-row { display: flex; flex-wrap: wrap; gap: 7px; }
-  .host-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
-  .app-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-  .bar-t { height: 5px; background: rgba(255,255,255,0.08); border-radius: 99px; overflow: hidden; margin-top: 4px; }
-  .bar-f { height: 100%; background: #fff; border-radius: 99px; }
+  .foot {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    font-family: var(--mono);
+    font-size: 11.2px;
+    color: var(--muted);
+  }
+  .stat {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .stat.warn { color: var(--amber); font-weight: 600; }
+  .stat.err { color: var(--red); }
 
-  /* Command Palette & Modal */
+  /* Cyber Range Endpoints Table */
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .ep-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  .ep-table th {
+    text-align: left;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--dim);
+    padding: 11px 18px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.015);
+  }
+  .ep-table th.right,
+  .ep-table td.right { text-align: right; }
+  .ep-table td {
+    padding: 13px 18px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    vertical-align: middle;
+  }
+  .ep-table tr:last-child td { border-bottom: none; }
+  .ep-table tbody tr:hover { background: rgba(255, 255, 255, 0.02); }
+
+  .host-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .host-name {
+    font-weight: 600;
+    color: #fff;
+  }
+  .host-ip {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--dim);
+  }
+  .role-cell { color: var(--muted); }
+  .sensor-list {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .sensor-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .sensor-item.dim { color: var(--dim); }
+  .sensor-sep { color: rgba(255, 255, 255, 0.16); }
+
+  .access-links {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 14px;
+  }
+  .tbl-link {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--muted);
+    text-decoration: none;
+    transition: color 0.14s;
+  }
+  .tbl-link:hover { color: #fff; }
+
+  /* Footer Grid */
+  .footer-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+    gap: 12px;
+    padding-top: 4px;
+  }
+  .foot-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 13px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .foot-lbl {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--dim);
+    flex-shrink: 0;
+  }
+  .repo-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .repo-pill {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--muted);
+    text-decoration: none;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border);
+    padding: 4px 10px;
+    border-radius: 99px;
+    transition: border-color 0.15s, color 0.15s, background 0.15s;
+  }
+  .repo-pill:hover {
+    color: #fff;
+    border-color: var(--border-hi);
+    background: var(--surface-2);
+  }
+  .infra-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .infra-item strong {
+    color: #e4e4e7;
+    font-weight: 600;
+  }
+  .infra-ts {
+    color: var(--dim);
+    margin-left: auto;
+  }
+
+  /* Command Palette */
   .overlay {
-    position: fixed; inset: 0; background: rgba(3, 4, 7, 0.74); backdrop-filter: blur(10px);
+    position: fixed;
+    inset: 0;
+    background: rgba(3, 4, 7, 0.74);
+    backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
-    display: none; place-items: start center; padding-top: 11vh; z-index: 2000;
+    display: none;
+    place-items: start center;
+    padding-top: 12vh;
+    z-index: 2000;
   }
-  .overlay.open { display: grid; animation: palFade 0.12s ease-out; }
-  @keyframes palFade { from { opacity: 0; } to { opacity: 1; } }
+  .overlay.open { display: grid; }
   .palette {
-    width: min(650px, 92vw);
-    background: rgba(11, 12, 18, 0.96);
-    border: 1px solid rgba(255,255,255,0.14);
-    border-radius: 14px; overflow: hidden;
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.1), 0 28px 80px rgba(0,0,0,0.82), 0 0 0 1px rgba(0,0,0,0.5);
+    width: min(580px, 92vw);
+    background: rgba(13, 14, 20, 0.98);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.8);
   }
   .pal-head {
-    display: flex; align-items: center; gap: 11px; padding: 0 16px;
-    border-bottom: 1px solid rgba(255,255,255,0.08);
-    background: linear-gradient(180deg, rgba(255,255,255,0.03) 0%, transparent 100%);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--border);
   }
-  .pal-prompt { font-family: var(--mono); font-size: 13px; font-weight: 700; color: var(--blue); flex-shrink: 0; }
-  .pal-in { flex: 1; background: transparent; border: none; color: #fff; padding: 15px 0; font-size: 14.5px; outline: none; font-family: var(--sans); }
+  .pal-in {
+    flex: 1;
+    background: transparent;
+    border: none;
+    color: #fff;
+    padding: 15px 0;
+    font-size: 14px;
+    outline: none;
+    font-family: var(--sans);
+  }
   .pal-in::placeholder { color: var(--dim); }
-  .pal-count { font-family: var(--mono); font-size: 10.5px; color: var(--dim); padding: 2px 7px; border-radius: 99px; background: rgba(255,255,255,0.05); }
-  .pal-list { max-height: 390px; overflow-y: auto; padding: 8px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.16) transparent; }
-  .pal-list::-webkit-scrollbar, .sidebar::-webkit-scrollbar { width: 6px; }
-  .pal-list::-webkit-scrollbar-track, .sidebar::-webkit-scrollbar-track { background: transparent; }
-  .pal-list::-webkit-scrollbar-thumb, .sidebar::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); border-radius: 99px; }
-  .pal-group { font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--dim); padding: 8px 10px 4px; }
+  .pal-list {
+    max-height: 360px;
+    overflow-y: auto;
+    padding: 8px;
+  }
+  .pal-group {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--dim);
+    padding: 8px 10px 4px;
+  }
   .pal-group:first-child { padding-top: 4px; }
   .pal-item {
-    display: flex; justify-content: space-between; align-items: center; gap: 12px;
-    padding: 9px 11px; border-radius: 8px; cursor: pointer;
-    text-decoration: none; color: var(--text); font-size: 13px;
-    border: 1px solid transparent; transition: background 0.1s, border-color 0.1s;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 11px;
+    border-radius: 8px;
+    cursor: pointer;
+    color: var(--text);
+    font-size: 13px;
+    border: 1px solid transparent;
   }
-  .pal-item:hover, .pal-item.sel { background: rgba(255,255,255,0.075); border-color: rgba(255,255,255,0.1); }
-  .pal-item-l { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .pal-ico {
-    width: 24px; height: 24px; border-radius: 6px;
-    background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08);
-    display: grid; place-items: center; color: var(--muted); flex-shrink: 0;
+  .pal-item:hover,
+  .pal-item.sel {
+    background: rgba(255, 255, 255, 0.07);
+    border-color: rgba(255, 255, 255, 0.1);
   }
-  .pal-item.sel .pal-ico { color: #fff; background: rgba(96,165,250,0.15); border-color: rgba(96,165,250,0.35); }
-  .pal-title { font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .pal-item-r { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-  .pal-sub { font-family: var(--mono); font-size: 11px; color: var(--dim); }
-  .pal-ret { opacity: 0; transition: opacity 0.1s; }
-  .pal-item.sel .pal-ret { opacity: 1; }
+  .pal-item-l {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+  }
+  .pal-title {
+    font-weight: 550;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .pal-sub {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--dim);
+    flex-shrink: 0;
+  }
   .pal-foot {
-    padding: 9px 14px; border-top: 1px solid rgba(255,255,255,0.07);
-    background: rgba(0,0,0,0.28); display: flex; justify-content: space-between; align-items: center;
-    font-size: 11px; color: var(--dim);
+    padding: 9px 14px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    background: rgba(0, 0, 0, 0.25);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11px;
+    color: var(--dim);
   }
-  .pal-hints { display: flex; align-items: center; gap: 12px; }
-  .pal-hints span { display: inline-flex; align-items: center; gap: 5px; }
+  .pal-hints {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .pal-hints span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
 
+  /* Toast */
   .toast {
-    position: fixed; top: 18px; right: 20px; z-index: 3000; background: #14151f;
-    border: 1px solid var(--border-hi); color: #fff; padding: 10px 14px; border-radius: 9px;
-    font-size: 12.5px; display: none; box-shadow: 0 12px 32px rgba(0,0,0,0.6);
+    position: fixed;
+    top: 18px;
+    right: 20px;
+    z-index: 3000;
+    background: var(--surface-2);
+    border: 1px solid var(--border-hi);
+    color: #fff;
+    padding: 10px 14px;
+    border-radius: 9px;
+    font-size: 12.5px;
+    display: none;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
   }
   .toast.show { display: block; }
+
+  /* Responsive */
+  @media (max-width: 980px) {
+    .kpi-grid, .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .footer-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 760px) {
+    .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ep-table th:nth-child(2), .ep-table td:nth-child(2) { display: none; }
+  }
+  @media (max-width: 580px) {
+    body { padding: 28px 16px 48px; }
+    .kpi-grid, .grid-4, .grid-3 { grid-template-columns: 1fr; }
+    .ep-table th:nth-child(3), .ep-table td:nth-child(3) { display: none; }
+    .ep-table th, .ep-table td { padding: 11px 14px; }
+  }
 </style>
 </head>
 <body>
-<div class="shell">
-  <aside class="sidebar">
+<main class="wrap">
+  <!-- Header -->
+  <header class="head">
     <div class="brand">
       <div class="mark" aria-hidden="true">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
         </svg>
       </div>
-      <div class="brand-name">soc.frenzel.lol</div>
+      <div class="brand-text">
+        <h1>Home SOC</h1>
+        <a class="back-link" href="https://lab.frenzel.lol/">← lab.frenzel.lol</a>
+      </div>
     </div>
 
-    <a class="back-lab" href="https://lab.frenzel.lol/">
-      <span>← HomeLab</span>
-      <span style="color:var(--dim)">lab.frenzel.lol</span>
+    <div class="head-right">
+      <button class="pill pill-btn" id="btn-range" type="button" title="Toggle cyber range firewall (NAT / AIRGAP)">
+        <span class="dot" id="d-range"></span>
+        <span id="s-range">—</span>
+      </button>
+      <button class="pill pill-btn" id="open-cmd" type="button" title="Quick search (Ctrl+K)">
+        <span class="kbd">Ctrl K</span>
+      </button>
+      <span class="pill"><span class="dot ok"></span>philipp</span>
+    </div>
+  </header>
+
+  <!-- 4-KPI Summary Strip -->
+  <section class="kpi-grid" aria-label="SOC Overview">
+    <a class="kpi" href="https://iris.frenzel.lol/" target="_blank" rel="noopener">
+      <div class="kpi-top">
+        <span class="kpi-lbl">Cases &amp; Alerts</span>
+        <span class="kpi-arrow">↗</span>
+      </div>
+      <div class="kpi-val" id="k-iris">—</div>
+      <div class="kpi-sub">DFIR-IRIS</div>
     </a>
 
-    <button class="cmd-trigger" id="open-cmd" type="button" title="Open Command Bar (Ctrl+K)">
-      <span class="cmd-left">
-        <span class="cmd-prompt">&gt;_</span>
-        <span>Command bar…</span>
-      </span>
-      <span class="kbd-pair"><span class="kbd">Ctrl</span><span class="kbd">K</span></span>
-    </button>
+    <a class="kpi" href="https://elastic.frenzel.lol/app/security" target="_blank" rel="noopener">
+      <div class="kpi-top">
+        <span class="kpi-lbl">SIEM Activity</span>
+        <span class="kpi-arrow">↗</span>
+      </div>
+      <div class="kpi-val" id="k-siem">—</div>
+      <div class="kpi-sub" id="k-siem-sub">—</div>
+    </a>
 
-    <div>
-      <div class="nav-group-lbl">Views</div>
-      <div class="nav-list">
-        <button class="nav-btn active" data-view="overview"><span>Topology &amp; Stats</span><span class="nav-count" id="nv-vms">—</span></button>
-        <button class="nav-btn" data-view="endpoints"><span>GRR DFIR &amp; Endpoints</span><span class="nav-count" id="nv-grr">—</span></button>
-        <button class="nav-btn" data-view="purple"><span>PurpleForge &amp; ATT&amp;CK</span><span class="nav-count" id="nv-bas">—</span></button>
-        <button class="nav-btn" data-view="infra"><span>Pipelines &amp; Hosts</span><span class="nav-count" id="nv-pipes">—</span></button>
+    <a class="kpi" href="https://range.frenzel.lol/guacamole/" target="_blank" rel="noopener">
+      <div class="kpi-top">
+        <span class="kpi-lbl">Cyber Range</span>
+        <span class="kpi-arrow">↗</span>
+      </div>
+      <div class="kpi-val" id="k-range">—</div>
+      <div class="kpi-sub" id="k-range-sub">—</div>
+    </a>
+
+    <div class="kpi">
+      <div class="kpi-top">
+        <span class="kpi-lbl">Pipelines</span>
+        <span class="dot" id="d-pipes"></span>
+      </div>
+      <div class="kpi-val" id="k-pipes">—</div>
+      <div class="kpi-sub" id="k-pipes-sub">Checking…</div>
+    </div>
+  </section>
+
+  <!-- Investigate & Respond -->
+  <section>
+    <div class="sec-lbl">Investigate &amp; Respond</div>
+    <div class="grid-4" id="grid-investigate"></div>
+  </section>
+
+  <!-- Visibility & Malware -->
+  <section>
+    <div class="sec-lbl">Visibility &amp; Malware</div>
+    <div class="grid-3" id="grid-visibility"></div>
+  </section>
+
+  <!-- Red & Purple Team -->
+  <section>
+    <div class="sec-lbl">Red &amp; Purple Team</div>
+    <div class="grid-4" id="grid-purple"></div>
+  </section>
+
+  <!-- Cyber Range Endpoints -->
+  <section>
+    <div class="sec-lbl">Cyber Range Endpoints</div>
+    <div class="panel">
+      <table class="ep-table">
+        <thead>
+          <tr>
+            <th>Host</th>
+            <th>Role</th>
+            <th>Sensors</th>
+            <th class="right">Access</th>
+          </tr>
+        </thead>
+        <tbody id="ep-tbody">
+          <tr><td colspan="4" style="color:var(--dim);font-family:var(--mono);font-size:12px">Loading endpoints…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Footer Strip: Repositories & Infrastructure -->
+  <footer class="footer-grid">
+    <div class="foot-card">
+      <span class="foot-lbl">Repositories</span>
+      <div class="repo-row">
+        <a class="repo-pill" href="https://github.com/PhilippFrenzel2005/homelab" target="_blank" rel="noopener">homelab ↗</a>
+        <a class="repo-pill" href="https://github.com/PhilippFrenzel2005/soc-detections" target="_blank" rel="noopener">soc-detections ↗</a>
+        <a class="repo-pill" href="https://github.com/PhilippFrenzel2005/purple-writeups" target="_blank" rel="noopener">purple-writeups ↗</a>
       </div>
     </div>
 
-    <div id="sidebar-apps-mount"></div>
-
-    <div>
-      <div class="nav-group-lbl">GitOps Repos</div>
-      <div class="nav-list">
-        <a class="nav-btn" href="https://github.com/PhilippFrenzel2005/homelab" target="_blank" rel="noopener" title="Homelab & SOC infrastructure repository">
-          <span class="nav-lbl"><span>homelab</span></span>
-          <span class="nav-count">↗</span>
-        </a>
-        <a class="nav-btn" href="https://github.com/PhilippFrenzel2005/soc-detections" target="_blank" rel="noopener" title="Sigma Detection-as-Code rules & CI">
-          <span class="nav-lbl"><span>soc-detections</span></span>
-          <span class="nav-count">↗</span>
-        </a>
-        <a class="nav-btn" href="https://github.com/PhilippFrenzel2005/purple-writeups" target="_blank" rel="noopener" title="PurpleForge BAS reports & purple-team writeups">
-          <span class="nav-lbl"><span>purple-writeups</span></span>
-          <span class="nav-count">↗</span>
-        </a>
+    <div class="foot-card">
+      <div class="infra-row" id="infra-row">
+        <span class="foot-lbl">Infrastructure</span>
+        <span class="infra-item" id="inf-daybreak"><strong>daybreak</strong> —</span>
+        <span class="infra-item" id="inf-eclipse"><strong>eclipse</strong> —</span>
+        <span class="infra-item" id="inf-lake"><strong>Lakehouse</strong> —</span>
       </div>
+      <span class="infra-ts" id="sync-ts" style="font-family:var(--mono);font-size:11px">—</span>
     </div>
-
-    <div class="sidebar-foot">
-      <div class="avatar">PF</div>
-      <div>
-        <div style="font-weight:600">philipp</div>
-        <div style="font-size:11px;color:var(--green)">Authelia SSO Active</div>
-      </div>
-    </div>
-  </aside>
-
-  <div class="main">
-    <header class="topbar">
-      <div class="page-title">
-        <span id="view-heading">Topology &amp; Stats</span>
-        <span class="sync-meta" id="sync-meta">Syncing telemetry…</span>
-      </div>
-      <div class="top-actions">
-        <button class="btn" id="btn-range" type="button"><span class="dot"></span> Range: —</button>
-        <button class="btn" id="btn-yara" type="button">Run YARA Hunt</button>
-        <button class="btn primary" id="btn-refresh" type="button">Refresh</button>
-      </div>
-    </header>
-
-    <div class="content">
-      <!-- OVERVIEW: STATS + LIVE INTERACTIVE VM TOPOLOGY -->
-      <section class="view-sec active" id="view-overview">
-        <div class="kpis">
-          <div class="kpi">
-            <div class="kpi-head">
-              <span class="kpi-lbl">Elastic SIEM</span>
-              <a class="kpi-link" href="https://elastic.frenzel.lol/app/security" target="_blank" rel="noopener">Kibana ↗</a>
-            </div>
-            <div class="kpi-val" id="k-alerts">—</div>
-            <div class="kpi-sub" id="k-alerts-sub">Loading…</div>
-          </div>
-          <div class="kpi">
-            <div class="kpi-head">
-              <span class="kpi-lbl">GRR Rapid Response</span>
-              <a class="kpi-link" href="https://grr.frenzel.lol/" target="_blank" rel="noopener">GRR UI ↗</a>
-            </div>
-            <div class="kpi-val" id="k-grr">—</div>
-            <div class="kpi-sub" id="k-grr-sub">Loading…</div>
-          </div>
-          <div class="kpi">
-            <div class="kpi-head">
-              <span class="kpi-lbl">ClickHouse OCSF</span>
-              <a class="kpi-link" href="https://detector.frenzel.lol/healthz" target="_blank" rel="noopener">Bus ↗</a>
-            </div>
-            <div class="kpi-val" id="k-ocsf">—</div>
-            <div class="kpi-sub" id="k-ocsf-sub">Loading…</div>
-          </div>
-          <div class="kpi">
-            <div class="kpi-head">
-              <span class="kpi-lbl">Cyber Range &amp; ATT&amp;CK</span>
-              <a class="kpi-link" href="https://range.frenzel.lol/guacamole/" target="_blank" rel="noopener">Guacamole ↗</a>
-            </div>
-            <div class="kpi-val" id="k-bas">—</div>
-            <div class="kpi-sub" id="k-gd-sub">Loading…</div>
-          </div>
-        </div>
-
-        <!-- INTERACTIVE TOPOLOGY GRAPHIC -->
-        <div class="topo-shell">
-          <div class="topo-head">
-            <div>
-              <div class="sec-title" style="color:#fff">Homelab SOC Topology &amp; Cyber Range</div>
-              <div style="font-size:12px;color:var(--muted);margin-top:3px">Click any service, firewall bridge, or VM to open its console, GRR DFIR client, or live triage.</div>
-            </div>
-            <div class="topo-legend">
-              <span><i class="leg-line" style="background:var(--blue)"></i>SIEM / OCSF / Fleet</span>
-              <span><i class="leg-line" style="background:var(--green)"></i>GRR Fleetspeak / Range</span>
-              <span><i class="leg-line" style="background:var(--purple)"></i>Red / Purple Ops</span>
-            </div>
-          </div>
-
-          <div class="topo-stage" id="topo-stage">
-            <svg class="topo-svg" id="topo-svg" aria-hidden="true"></svg>
-
-            <!-- TIER 1: CONTROL PLANE (daybreak) -->
-            <div class="topo-col">
-              <div class="topo-tier-lbl"><span>Control Plane</span><span>LAN · Tailscale</span></div>
-
-              <div class="t-node accent-blue" id="node-daybreak">
-                <div class="t-node-top">
-                  <div>
-                    <div class="t-node-title"><span class="dot ok"></span>daybreak</div>
-                    <div class="t-node-ip">192.168.178.129 · 100.81.76.81</div>
-                  </div>
-                  <span class="pill ok">SOC Core</span>
-                </div>
-                <div class="t-bar" id="topo-daybreak-stats">RAM — · Disk —</div>
-                <div class="chip-row">
-                  <a class="chip" href="https://elastic.frenzel.lol/app/security" target="_blank" rel="noopener"><span class="dot" id="td-elastic"></span>Elastic ↗</a>
-                  <a class="chip grr" href="https://grr.frenzel.lol/" target="_blank" rel="noopener"><span class="dot" id="td-grr"></span>GRR DFIR ↗</a>
-                  <a class="chip" href="https://iris.frenzel.lol/" target="_blank" rel="noopener"><span class="dot" id="td-iris"></span>DFIR-IRIS ↗</a>
-                  <a class="chip" href="https://n8n.frenzel.lol/" target="_blank" rel="noopener"><span class="dot" id="td-n8n"></span>n8n SOAR ↗</a>
-                  <a class="chip" href="https://cti.frenzel.lol/" target="_blank" rel="noopener"><span class="dot" id="td-opencti"></span>OpenCTI ↗</a>
-                  <a class="chip" href="https://bh.frenzel.lol/" target="_blank" rel="noopener"><span class="dot" id="td-bloodhound"></span>BloodHound ↗</a>
-                  <a class="chip" href="https://caldera.frenzel.lol/" target="_blank" rel="noopener"><span class="dot" id="td-caldera"></span>Caldera ↗</a>
-                  <a class="chip" href="https://vectr.frenzel.lol/" target="_blank" rel="noopener"><span class="dot" id="td-vectr"></span>VECTR ↗</a>
-                </div>
-              </div>
-
-              <div class="t-node" id="node-ingress">
-                <div class="t-node-top">
-                  <div>
-                    <div class="t-node-title"><span class="dot ok"></span>jumphost-vps</div>
-                    <div class="t-node-ip">31.70.110.25 · Caddy + Authelia SSO</div>
-                  </div>
-                  <a class="chip" href="https://auth.frenzel.lol/" target="_blank" rel="noopener">SSO ↗</a>
-                </div>
-                <div class="t-node-sub">Public HTTPS ingress for all <code>*.frenzel.lol</code> consoles over Tailscale mesh.</div>
-              </div>
-            </div>
-
-            <!-- TIER 2: HYPERVISOR & WIRE-TAP BRIDGE (eclipse) -->
-            <div class="topo-col">
-              <div class="topo-tier-lbl"><span>Hypervisor &amp; Lakehouse</span><span>KVM · Bridge</span></div>
-
-              <div class="t-node accent-green" id="node-eclipse">
-                <div class="t-node-top">
-                  <div>
-                    <div class="t-node-title"><span class="dot ok"></span>eclipse</div>
-                    <div class="t-node-ip">192.168.178.130 · KVM / Data Store</div>
-                  </div>
-                  <span class="pill ok">Range Host</span>
-                </div>
-                <div class="t-bar" id="topo-eclipse-stats">RAM — · Disk —</div>
-                <div class="chip-row">
-                  <a class="chip" href="https://pcap.frenzel.lol/" target="_blank" rel="noopener"><span class="dot" id="td-arkime"></span>Arkime PCAP ↗</a>
-                  <a class="chip" href="https://cape.frenzel.lol/" target="_blank" rel="noopener"><span class="dot" id="td-cape"></span>CAPEv2 ↗</a>
-                  <a class="chip rdp" href="https://range.frenzel.lol/guacamole/" target="_blank" rel="noopener"><span class="dot" id="td-guacamole"></span>Guacamole ↗</a>
-                  <span class="chip static">Elasticsearch :9200</span>
-                  <span class="chip static">ClickHouse :8123</span>
-                  <span class="chip static">Suricata IDS</span>
-                </div>
-
-                <div class="bridge-box" id="node-bridge">
-                  <div class="bridge-top">
-                    <span class="mono" style="font-size:11px;font-weight:650;color:#fff">br-soc-range · 10.66.66.1/24</span>
-                    <button class="btn xs" type="button" id="topo-fw-btn" onclick="toggleRange()" title="Click to toggle NAT / AIRGAP">Firewall: —</button>
-                  </div>
-                  <div style="font-size:11px;color:var(--muted)">Isolated KVM bridge mirrored to Suricata IDS &amp; Arkime Full PCAP.</div>
-                </div>
-              </div>
-            </div>
-
-            <!-- TIER 3: CYBER RANGE VMs -->
-            <div class="topo-col">
-              <div class="topo-tier-lbl"><span>Cyber Range VMs (10.66.66.0/24)</span><span id="topo-vm-count">—</span></div>
-              <div id="topo-vms" style="display:flex;flex-direction:column;gap:10px"></div>
-            </div>
-          </div>
-        </div>
-
-        <!-- COMPACT STATS ROW (NO ALERT LIST) -->
-        <div class="split-2">
-          <div class="card card-pad">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
-              <span class="sec-title">24h Alert Volume</span>
-              <span class="pal-sub" id="spark-sum">—</span>
-            </div>
-            <div class="spark" id="ov-spark"></div>
-            <div class="pipe-row" id="sev-summary" style="margin-top:12px"></div>
-          </div>
-
-          <div class="card card-pad">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-              <span class="sec-title">Telemetry &amp; eBPF Pipelines</span>
-              <button class="btn xs" type="button" onclick="switchView('infra')">Host Details →</button>
-            </div>
-            <div class="pipe-row" id="ov-pipes"></div>
-            <div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.06);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px;color:var(--muted)">
-              <span id="ov-storage-line">Google Drive Lakehouse: —</span>
-              <span id="ov-cases-line">DFIR-IRIS Cases: —</span>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- GRR DFIR & ENDPOINTS -->
-      <section class="view-sec" id="view-endpoints">
-        <div class="card card-pad" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
-          <div>
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-              <strong style="font-size:0.98rem">GRR Rapid Response (Fleetspeak DFIR)</strong>
-              <span class="pill ok" id="grr-banner-pill">Checking…</span>
-            </div>
-            <div style="font-size:12.5px;color:var(--muted);margin-top:4px">
-              Live remote forensics, process/socket enumeration, hardware/service inspection &amp; hunt flows across enrolled Home SOC endpoints.
-            </div>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <a class="btn primary" id="grr-ui-link" href="https://grr.frenzel.lol/" target="_blank" rel="noopener">Open GRR Admin UI ↗</a>
-            <a class="btn" href="https://range.frenzel.lol/guacamole/" target="_blank" rel="noopener">Guacamole Range ↗</a>
-          </div>
-        </div>
-        <div class="ep-grid" id="ep-mount"></div>
-      </section>
-
-      <!-- PURPLE & MITRE -->
-      <section class="view-sec" id="view-purple">
-        <div class="card card-pad" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
-          <div>
-            <div class="sec-title">PurpleForge BAS Validation</div>
-            <div id="pf-summary" style="font-size:13px;color:var(--muted);margin-top:4px">Loading latest campaign…</div>
-          </div>
-          <div style="display:flex;gap:8px">
-            <select id="pf-sel" class="btn">
-              <option value="quick_smoke">Quick SOC Smoke (4)</option>
-              <option value="ad_killchain_safe">AD Kill-Chain Safe (5)</option>
-              <option value="linux_ebpf_exfil">Linux eBPF &amp; Exfil (2)</option>
-              <option value="full_soc_validation">Full ATT&amp;CK Validation (7)</option>
-            </select>
-            <button class="btn primary" id="pf-run" type="button">Run Campaign</button>
-          </div>
-        </div>
-        <div class="card card-pad">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
-            <div class="sec-title">MITRE ATT&amp;CK Detection Matrix</div>
-            <div class="topo-legend">
-              <span><i class="dot ok"></i>Verified</span>
-              <span><i class="dot warn"></i>Network-Only</span>
-              <span><i class="dot err"></i>Missed</span>
-              <span><i class="dot"></i>Untested</span>
-            </div>
-          </div>
-          <div id="mitre-mount" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px"></div>
-        </div>
-      </section>
-
-      <!-- INFRA -->
-      <section class="view-sec" id="view-infra">
-        <div class="host-grid" id="hosts-mount" style="margin-bottom:14px"></div>
-        <div class="card">
-          <div class="card-pad" style="border-bottom:1px solid var(--border)"><span class="sec-title">Elastic vs ClickHouse OCSF Ingestion Parity</span></div>
-          <table>
-            <thead><tr><th>Host / Sensor</th><th>Elastic (24h)</th><th>ClickHouse OCSF</th><th>Latest UTC</th><th>Status</th></tr></thead>
-            <tbody id="ingest-mount"></tbody>
-          </table>
-        </div>
-      </section>
-    </div>
-  </div>
-</div>
+  </footer>
+</main>
 
 <!-- Command Palette -->
 <div class="overlay" id="cmd-overlay">
-  <div class="palette" role="dialog" aria-modal="true" aria-label="Command Bar">
+  <div class="palette" role="dialog" aria-modal="true" aria-label="Quick Launcher">
     <div class="pal-head">
-      <span class="pal-prompt">&gt;_</span>
-      <input class="pal-in" id="pal-in" placeholder="Search SOC apps, VMs, GRR DFIR, or run actions…" autocomplete="off" spellcheck="false">
-      <span class="pal-count" id="pal-count">0</span>
+      <input class="pal-in" id="pal-in" placeholder="Jump to SOC app, Cyber Range VM, or repo…" autocomplete="off" spellcheck="false">
       <span class="kbd">ESC</span>
     </div>
     <div class="pal-list" id="pal-list"></div>
     <div class="pal-foot">
       <div class="pal-hints">
         <span><span class="kbd">↑</span><span class="kbd">↓</span> Navigate</span>
-        <span><span class="kbd">↵</span> Execute</span>
+        <span><span class="kbd">↵</span> Open</span>
         <span><span class="kbd">ESC</span> Close</span>
       </div>
-      <span class="mono" id="pal-status" style="color:var(--green)">0-Click Authelia SSO</span>
+      <span style="font-family:var(--mono)" id="pal-count">0 results</span>
     </div>
-  </div>
-</div>
-
-<!-- GRR Flow Modal -->
-<div class="overlay" id="grr-overlay" style="padding-top:8vh">
-  <div class="palette" style="width:min(820px,94vw)">
-    <div style="padding:14px 18px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:10px">
-      <div><strong id="grr-title">GRR Flow</strong><div class="pal-sub" id="grr-sub">—</div></div>
-      <div style="display:flex;gap:8px">
-        <a class="btn sm" id="grr-modal-open" href="https://grr.frenzel.lol/" target="_blank" rel="noopener">Open in GRR ↗</a>
-        <button class="btn sm" id="grr-close" type="button">Close</button>
-      </div>
-    </div>
-    <div id="grr-body" style="padding:16px 18px;max-height:65vh;overflow:auto;font-size:12.5px">Loading…</div>
   </div>
 </div>
 
@@ -712,117 +797,81 @@
 <script>
 const C = window.SocCore;
 let state = { status: null, ops: null, rangeMode: 'unknown' };
-let grrTimer = null;
 
+const ICONS = {
+  iris: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg>',
+  elastic: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M11 8v6M8 11h6"/></svg>',
+  n8n: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7 15.3 7.3M8.7 13.3l6.6 3.4"/></svg>',
+  grr: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/><path d="m8 10 2 2 4-4"/></svg>',
+  arkime: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>',
+  opencti: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M2 12h20M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>',
+  cape: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M5 7l2.5 2.5M19 7l-2.5 2.5"/><rect x="7" y="9" width="10" height="11" rx="5"/><path d="M4 14h3M17 14h3M5 19l2.5-1.5M19 19l-2.5-1.5"/></svg>',
+  guacamole: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="m7 9 3 2.5L7 14M13 14h4M8 21h8"/></svg>',
+  bloodhound: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M10.7 7.2 6.3 16.8M13.3 7.2l4.4 9.6M7.5 19h9"/></svg>',
+  caldera: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>',
+  vectr: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 6-7"/></svg>',
+};
+
+const ROLE_LABELS = {
+  'win-dc01': 'AD Domain Controller',
+  'win-ws01': 'Windows Workstation',
+  'lin-srv01': 'Linux Target',
+  'purple-01': 'Purple / Adversary',
+};
+
+const PIPE_SHORT_NAMES = {
+  'elastic-to-ocsf.service': 'OCSF Bridge',
+  'elastic-to-n8n.service': 'n8n Forwarder',
+  'soc-detector-bus.service': 'Detector Bus',
+  'tetragon.service': 'Tetragon eBPF',
+  'rclone-gdrive-soc.service': 'Drive Lakehouse',
+};
+
+const REPOS = [
+  { name: 'homelab', url: 'https://github.com/PhilippFrenzel2005/homelab', sub: 'github.com/PhilippFrenzel2005/homelab' },
+  { name: 'soc-detections', url: 'https://github.com/PhilippFrenzel2005/soc-detections', sub: 'github.com/PhilippFrenzel2005/soc-detections' },
+  { name: 'purple-writeups', url: 'https://github.com/PhilippFrenzel2005/purple-writeups', sub: 'github.com/PhilippFrenzel2005/purple-writeups' },
+];
+
+let toastTimer = null;
 function toast(msg) {
   const el = document.getElementById('toast');
-  el.textContent = msg; el.classList.add('show');
-  setTimeout(() => el.classList.remove('show'), 3600);
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 3400);
 }
 
-const VIEW_TITLES = {
-  overview: 'Topology & Stats',
-  endpoints: 'GRR DFIR & Endpoints',
-  purple: 'PurpleForge BAS & MITRE ATT&CK',
-  infra: 'Pipelines & Server Telemetry',
-};
-const HASH_ALIASES = { grr: 'endpoints', dfir: 'endpoints', soc: 'overview', topology: 'overview' };
+function renderCardGroup(mountId, groupName, cardVariant) {
+  const s = state.status?.services || {};
+  const r = state.status?.range || {};
+  const apps = C.SOC_APPS.filter(a => a.group === groupName);
+  const el = document.getElementById(mountId);
+  if (!el) return;
 
-function resolveHashView() {
-  const raw = (location.hash || '').replace(/^#/, '').trim().toLowerCase();
-  const mapped = HASH_ALIASES[raw] || raw;
-  return VIEW_TITLES[mapped] ? mapped : 'overview';
-}
-
-function switchView(v, updateHash = true) {
-  const target = VIEW_TITLES[v] ? v : 'overview';
-  document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === target));
-  document.querySelectorAll('.view-sec').forEach(s => s.classList.toggle('active', s.id === 'view-' + target));
-  document.getElementById('view-heading').textContent = VIEW_TITLES[target];
-  if (updateHash && location.hash !== '#' + target) {
-    history.replaceState(null, '', '#' + target);
-  }
-  if (target === 'overview') requestAnimationFrame(drawTopologyLinks);
-}
-document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.addEventListener('click', () => switchView(b.dataset.view)));
-window.addEventListener('hashchange', () => switchView(resolveHashView(), false));
-
-function renderSidebarApps(s) {
-  const groups = [...new Set(C.SOC_APPS.map(a => a.group))];
-  document.getElementById('sidebar-apps-mount').innerHTML = groups.map(g => `
-    <div style="margin-bottom:12px">
-      <div class="nav-group-lbl">${C.esc(g)}</div>
-      <div class="nav-list">
-        ${C.SOC_APPS.filter(a => a.group === g).map(a => {
-          const ok = C.appOnline(a, s);
-          return `<a class="nav-btn" href="${a.url}" target="_blank" rel="noopener" title="${C.esc(a.desc)}">
-            <span class="nav-lbl"><span class="dot ${ok ? 'ok' : 'err'}"></span><span>${C.esc(a.short)}</span></span>
-            <span class="nav-count">↗</span>
-          </a>`;
-        }).join('')}
+  el.innerHTML = apps.map(a => {
+    const st = state.status ? C.appState(a, s) : 'pending';
+    const dotCls = st === 'ok' ? 'ok' : (st === 'warn' ? 'warn' : (st === 'err' ? 'err' : ''));
+    const statCls = st === 'warn' ? ' warn' : (st === 'err' ? ' err' : '');
+    const metric = state.status ? a.metric(s, r) : 'Checking…';
+    return `<a class="card ${cardVariant}" href="${C.esc(a.url)}" target="_blank" rel="noopener">
+      <div class="card-top">
+        <div class="card-title-wrap">
+          <div class="ico" aria-hidden="true">${ICONS[a.id] || ''}</div>
+          <div style="min-width:0">
+            <div class="title">${C.esc(a.name)}</div>
+            <div class="domain">${C.esc(a.domain)}</div>
+          </div>
+        </div>
+        <span class="arrow" aria-hidden="true">↗</span>
       </div>
-    </div>`).join('');
+      <p class="desc">${C.esc(a.desc)}</p>
+      <div class="foot">
+        <span class="stat${statCls}"><span class="dot ${dotCls}"></span><span>${C.esc(metric)}</span></span>
+      </div>
+    </a>`;
+  }).join('');
 }
-
-function drawTopologyLinks() {
-  const stage = document.getElementById('topo-stage');
-  const svg = document.getElementById('topo-svg');
-  if (!stage || !svg || window.innerWidth <= 1180) { if (svg) svg.innerHTML = ''; return; }
-  const sr = stage.getBoundingClientRect();
-  if (!sr.width || !sr.height) return;
-
-  const anchor = (el, side, yFrac = 0.5) => {
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    const x = side === 'right' ? (r.right - sr.left) : side === 'left' ? (r.left - sr.left) : (r.left + r.width / 2 - sr.left);
-    const y = (r.top + r.height * yFrac) - sr.top;
-    return { x, y };
-  };
-
-  const bezier = (a, b, color, cls = 'flow-line', opacity = 0.72) => {
-    if (!a || !b) return '';
-    const dx = Math.max(36, Math.abs(b.x - a.x) * 0.52);
-    const d = `M ${a.x.toFixed(1)} ${a.y.toFixed(1)} C ${(a.x + dx).toFixed(1)} ${a.y.toFixed(1)}, ${(b.x - dx).toFixed(1)} ${b.y.toFixed(1)}, ${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
-    return `
-      <path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-opacity="${(opacity * 0.28).toFixed(2)}" />
-      <path d="${d}" fill="none" stroke="${color}" stroke-width="1.8" stroke-opacity="${opacity}" class="${cls}" />
-      <circle cx="${a.x.toFixed(1)}" cy="${a.y.toFixed(1)}" r="3.2" fill="${color}" />
-      <circle cx="${b.x.toFixed(1)}" cy="${b.y.toFixed(1)}" r="3.2" fill="${color}" />
-    `;
-  };
-
-  const db = document.getElementById('node-daybreak');
-  const ing = document.getElementById('node-ingress');
-  const ec = document.getElementById('node-eclipse');
-  const br = document.getElementById('node-bridge');
-  let html = '';
-
-  // jumphost -> daybreak (vertical Tailscale ingress)
-  const ingTop = anchor(ing, 'center', 0);
-  const dbBot = anchor(db, 'center', 1);
-  if (ingTop && dbBot) {
-    html += `<line x1="${dbBot.x}" y1="${dbBot.y}" x2="${ingTop.x}" y2="${ingTop.y}" stroke="#60a5fa" stroke-opacity="0.35" stroke-width="1.6" stroke-dasharray="4 5" />`;
-  }
-
-  // daybreak <-> eclipse (SIEM / OCSF / Fleetspeak backbone)
-  html += bezier(anchor(db, 'right', 0.42), anchor(ec, 'left', 0.36), '#60a5fa', 'flow-line', 0.78);
-  html += bezier(anchor(db, 'right', 0.62), anchor(ec, 'left', 0.60), '#4ade80', 'flow-line-slow', 0.62);
-
-  // br-soc-range -> each Cyber Range VM
-  const vmEls = stage.querySelectorAll('[data-topo-vm]');
-  const n = vmEls.length;
-  vmEls.forEach((el, idx) => {
-    const isPurple = el.dataset.topoVm === 'purple-01';
-    const running = el.dataset.vmState === 'running';
-    const color = !running ? '#f87171' : (isPurple ? '#c084fc' : '#4ade80');
-    const yFrac = n > 1 ? 0.22 + (idx / (n - 1)) * 0.56 : 0.5;
-    html += bezier(anchor(br, 'right', yFrac), anchor(el, 'left', 0.5), color, running ? 'flow-line' : '', running ? 0.76 : 0.35);
-  });
-
-  svg.setAttribute('viewBox', `0 0 ${sr.width} ${sr.height}`);
-  svg.innerHTML = html;
-}
-window.addEventListener('resize', () => requestAnimationFrame(drawTopologyLinks));
 
 function renderAll() {
   const s = state.status?.services || {};
@@ -830,269 +879,166 @@ function renderAll() {
   const ops = state.ops || {};
   state.rangeMode = r.mode || 'unknown';
 
-  const grrOnline = s.grr?.online_count ?? s.grr?.clients_count ?? 0;
-  const grrTotal = s.grr?.clients_count ?? 0;
-  const pipes = ops.ingestion?.pipelines || [];
-
-  // Sidebar counters & all 12 SOC apps
-  document.getElementById('nv-vms').textContent = `${r.running ?? 0}/${r.total ?? 4}`;
-  document.getElementById('nv-grr').textContent = s.grr?.ok ? `${grrOnline}/${grrTotal}` : 'off';
-  document.getElementById('nv-bas').textContent = ops.purple?.latest_run ? `${ops.purple.latest_run.overall_score_pct}%` : '—';
-  document.getElementById('nv-pipes').textContent = `${pipes.filter(p => p.ok).length}/${pipes.length}`;
-  renderSidebarApps(s);
-
-  // Top KPI stats (no alert listing!)
-  document.getElementById('k-alerts').textContent = `${C.fmt(s.elastic?.alerts_count ?? 0)} alerts`;
-  document.getElementById('k-alerts-sub').textContent = `${C.fmt(s.elastic?.rules_count ?? 0)} rules · ${C.fmt(s.elastic?.ecs_docs ?? 0)} ECS docs`;
-  document.getElementById('k-grr').textContent = s.grr?.ok ? `${grrOnline} / ${grrTotal}` : 'Offline';
-  document.getElementById('k-grr-sub').textContent = s.grr?.ok ? 'Fleetspeak DFIR clients online' : 'GRR Admin UI unreachable';
-  document.getElementById('k-ocsf').textContent = C.fmt(s.clickhouse?.ocsf_events ?? 0);
-  document.getElementById('k-ocsf-sub').textContent = `${C.fmt(s.clickhouse?.detector_verdicts ?? 0)} detector bus verdicts`;
-  const m = ops.mitre || {};
-  const basPct = ops.purple?.latest_run ? `${ops.purple.latest_run.overall_score_pct}% BAS` : 'Ready';
-  document.getElementById('k-bas').textContent = `${r.running ?? 0}/${r.total ?? 4} VMs · ${m.verified_techniques_count ?? 0}/${m.covered_techniques_count ?? 0}`;
-  document.getElementById('k-gd-sub').textContent = `ATT&CK verified · ${basPct} · ${s.gdrive?.ok ? s.gdrive.free_tb + ' TiB free' : 'Drive unmounted'}`;
-
-  // Range firewall toggle (topbar + bridge)
+  // Header range firewall pill
   const isAir = state.rangeMode === 'airgap';
-  const rb = document.getElementById('btn-range');
-  rb.innerHTML = `<span class="dot ${isAir ? 'ok' : 'warn'}"></span> Range: ${C.esc(state.rangeMode.toUpperCase())}`;
-  const fwBtn = document.getElementById('topo-fw-btn');
-  if (fwBtn) fwBtn.innerHTML = `<span class="dot ${isAir ? 'ok' : 'warn'}"></span> ${C.esc(state.rangeMode.toUpperCase())}`;
-  const brBox = document.getElementById('node-bridge');
-  if (brBox) brBox.classList.toggle('airgap', isAir);
+  const isNat = state.rangeMode === 'nat';
+  document.getElementById('d-range').className = 'dot ' + (isAir ? 'ok' : (isNat ? 'warn' : ''));
+  document.getElementById('s-range').textContent = state.rangeMode === 'unknown' ? 'Range: —' : state.rangeMode.toUpperCase();
 
-  // Topology status dots on daybreak & eclipse chips
-  ['elastic', 'grr', 'iris', 'n8n', 'opencti', 'bloodhound', 'caldera', 'vectr', 'arkime', 'cape', 'guacamole'].forEach(id => {
-    const d = document.getElementById('td-' + id);
-    if (d) d.className = 'dot ' + (s[id]?.ok ? 'ok' : 'err');
-  });
-  const arkDot = document.getElementById('td-arkime');
-  if (arkDot && arkDot.parentElement) {
-    arkDot.parentElement.title = (s.arkime?.viewer_ok && !s.arkime?.capture_ok)
-      ? 'Arkime PCAP — CAPTURE DOWN'
-      : (s.arkime?.ok ? 'Arkime PCAP — capturing' : 'Arkime PCAP — offline');
+  // KPI 1: Cases & Alerts (DFIR-IRIS)
+  if (state.status) {
+    document.getElementById('k-iris').textContent = s.iris?.ok
+      ? `${C.fmt(s.iris.cases_count)} cases · ${C.fmt(s.iris.alerts_count)} alerts`
+      : 'Offline';
   }
 
-  // Host stats inside topology cards
+  // KPI 2: SIEM Activity
+  const hourly = ops.alerts?.hourly_24h || [];
+  const alerts24h = hourly.length
+    ? hourly.reduce((acc, b) => acc + (b.count || 0), 0)
+    : (s.elastic?.alerts_count ?? null);
+  if (state.status) {
+    document.getElementById('k-siem').textContent = s.elastic?.ok
+      ? `${C.fmt(alerts24h ?? 0)} / 24h`
+      : 'Offline';
+    document.getElementById('k-siem-sub').textContent = s.elastic?.ok
+      ? `${C.fmt(s.elastic.rules_count ?? 0)} detection rules`
+      : 'Elastic unreachable';
+  }
+
+  // KPI 3: Cyber Range
+  if (state.status) {
+    const grrOn = s.grr?.online_count ?? s.grr?.clients_count ?? 0;
+    const grrTot = s.grr?.clients_count ?? 0;
+    document.getElementById('k-range').textContent = `${r.running ?? 0}/${r.total ?? 4} VMs`;
+    document.getElementById('k-range-sub').textContent = s.grr?.ok
+      ? `${grrOn}/${grrTot} GRR online`
+      : 'GRR offline';
+  }
+
+  // KPI 4: Pipelines (includes ingestion pipelines + Arkime capture)
+  const rawPipes = (ops.ingestion?.pipelines || []).map(p => ({
+    label: PIPE_SHORT_NAMES[p.unit] || p.name,
+    ok: !!p.ok,
+  }));
+  if (s.arkime) {
+    rawPipes.push({
+      label: s.arkime.viewer_ok && !s.arkime.capture_ok ? 'Arkime capture down' : 'Arkime PCAP',
+      ok: !!s.arkime.ok,
+    });
+  }
+  if (rawPipes.length) {
+    const okCount = rawPipes.filter(p => p.ok).length;
+    const failed = rawPipes.filter(p => !p.ok);
+    document.getElementById('k-pipes').textContent = `${okCount}/${rawPipes.length} healthy`;
+    document.getElementById('d-pipes').className = 'dot ' + (failed.length === 0 ? 'ok' : 'warn');
+    const subEl = document.getElementById('k-pipes-sub');
+    if (failed.length === 0) {
+      subEl.textContent = 'All pipelines nominal';
+      subEl.className = 'kpi-sub';
+    } else {
+      subEl.textContent = failed.map(f => f.label).join(' · ');
+      subEl.className = 'kpi-sub warn';
+    }
+  }
+
+  // Link Cards
+  renderCardGroup('grid-investigate', 'Investigate & Respond', 'primary');
+  renderCardGroup('grid-visibility', 'Visibility & Malware', 'compact');
+  renderCardGroup('grid-purple', 'Red & Purple Team', 'compact');
+
+  // Cyber Range Endpoints Table
+  const eps = (ops.endpoints && ops.endpoints.length) ? ops.endpoints : (r.vms || []);
+  const tbody = document.getElementById('ep-tbody');
+  if (eps.length) {
+    tbody.innerHTML = eps.map(ep => {
+      const running = ep.state === 'running';
+      const role = ROLE_LABELS[ep.name] || ep.role || '—';
+      const fleetStatus = ep.fleet?.status;
+      const fleetEnrolled = fleetStatus && fleetStatus !== 'not_enrolled';
+      const fleetOk = fleetStatus === 'online';
+      const grr = ep.grr;
+      const grrOk = !!grr?.online;
+
+      const sensorParts = [];
+      if (fleetEnrolled) {
+        sensorParts.push(`<span class="sensor-item"><span class="dot ${fleetOk ? 'ok' : 'err'}"></span>Fleet</span>`);
+      }
+      if (grr) {
+        sensorParts.push(`<span class="sensor-item"><span class="dot ${grrOk ? 'ok' : 'err'}"></span>GRR</span>`);
+      } else if (!fleetEnrolled && state.ops) {
+        sensorParts.push('<span class="sensor-item dim">—</span>');
+      }
+
+      const sensorsHtml = sensorParts.length
+        ? sensorParts.join('<span class="sensor-sep">·</span>')
+        : '<span class="sensor-item dim">—</span>';
+
+      const grrLink = grr?.ui_url
+        ? `<a class="tbl-link" href="${C.esc(grr.ui_url)}" target="_blank" rel="noopener">GRR ↗</a>`
+        : '';
+
+      return `<tr>
+        <td>
+          <span class="host-cell">
+            <span class="dot ${running ? 'ok' : 'err'}"></span>
+            <span class="host-name">${C.esc(ep.name)}</span>
+            <span class="host-ip">${C.esc(ep.ip)}</span>
+          </span>
+        </td>
+        <td class="role-cell">${C.esc(role)}</td>
+        <td><span class="sensor-list">${sensorsHtml}</span></td>
+        <td class="right">
+          <span class="access-links">
+            <a class="tbl-link" href="${C.esc(ep.guac_url)}" target="_blank" rel="noopener">${C.esc(ep.protocol || 'Console')} ↗</a>
+            ${grrLink}
+          </span>
+        </td>
+      </tr>`;
+    }).join('');
+  }
+
+  // Footer Infrastructure Strip
   const hostMap = {};
   (ops.hosts || []).forEach(h => { hostMap[h.name] = h; });
   if (hostMap.daybreak) {
     const h = hostMap.daybreak;
-    document.getElementById('topo-daybreak-stats').textContent = `RAM ${h.mem_used_gb}/${h.mem_total_gb} GB (${h.mem_pct}%) · Disk ${h.disk_pct}% · ${h.containers_running} containers`;
+    document.getElementById('inf-daybreak').innerHTML = `<strong>daybreak</strong> ${Math.round(h.mem_pct)}% RAM · ${Math.round(h.disk_pct)}% disk`;
   }
   if (hostMap.eclipse) {
     const h = hostMap.eclipse;
-    document.getElementById('topo-eclipse-stats').textContent = `RAM ${h.mem_used_gb}/${h.mem_total_gb} GB (${h.mem_pct}%) · Disk ${h.disk_pct}% · ${h.containers_running} containers`;
+    document.getElementById('inf-eclipse').innerHTML = `<strong>eclipse</strong> ${Math.round(h.mem_pct)}% RAM · ${Math.round(h.disk_pct)}% disk`;
   }
-
-  // Topology VM nodes (clickable RDP/SSH + GRR + Quick Triage)
-  const eps = ops.endpoints || [];
-  document.getElementById('topo-vm-count').textContent = `${r.running ?? 0}/${r.total ?? eps.length} running`;
-  document.getElementById('topo-vms').innerHTML = eps.map(ep => {
-    const grr = ep.grr;
-    const isPurple = ep.name === 'purple-01';
-    const isWin = (ep.os || '').toLowerCase().includes('win');
-    const running = ep.state === 'running';
-    const accent = isPurple ? 'accent-purple' : 'accent-green';
-    return `<div class="t-node vm-node ${accent}" data-topo-vm="${C.esc(ep.name)}" data-vm-state="${C.esc(ep.state)}">
-      <div class="t-node-top">
-        <div>
-          <div class="t-node-title">
-            <span class="dot ${running ? 'ok' : 'err'}"></span>
-            <span>${C.esc(ep.name)}</span>
-            <span class="mono" style="font-size:10.5px;color:var(--dim);font-weight:500">${C.esc(ep.ip)}</span>
-          </div>
-          <div class="t-node-sub" style="margin-top:2px">${C.esc(ep.role)}</div>
-        </div>
-        <span class="pill ${running ? 'ok' : ''}">${isWin ? 'Win' : 'Linux'} · ${C.esc(ep.state)}</span>
-      </div>
-      <div class="vm-meta">
-        <span class="pill ${ep.fleet?.status === 'online' ? 'ok' : ''}">Fleet: ${C.esc(ep.fleet?.status || 'n/a')}</span>
-        <span class="pill ${grr?.online ? 'ok' : ''}">GRR: ${grr?.online ? 'online' : 'offline'}</span>
-        ${ep.name === 'lin-srv01' ? '<span class="pill ok">Tetragon eBPF</span>' : ''}
-        ${ep.name === 'win-ws01' ? '<span class="pill">CAPEv2 target</span>' : ''}
-      </div>
-      <div class="chip-row">
-        <a class="chip rdp" href="${C.esc(ep.guac_url)}" target="_blank" rel="noopener">${C.esc(ep.protocol)} Console ↗</a>
-        ${grr ? `<a class="chip grr" href="${C.esc(grr.ui_url)}" target="_blank" rel="noopener">GRR Client ↗</a>
-                 <button class="chip" type="button" onclick="runGrr('${C.esc(grr.client_id)}','ListProcesses','${C.esc(ep.name)}')">Processes</button>
-                 <button class="chip" type="button" onclick="runGrr('${C.esc(grr.client_id)}','Netstat','${C.esc(ep.name)}')">Netstat</button>` : ''}
-        ${isPurple ? '<a class="chip" href="https://caldera.frenzel.lol/" target="_blank" rel="noopener">Caldera ↗</a>' : ''}
-      </div>
-    </div>`;
-  }).join('');
-
-  // 24h Alert Cadence sparkline + severity summary counts ONLY (no alert table)
-  const hourly = ops.alerts?.hourly_24h || [];
-  const maxH = Math.max(1, ...hourly.map(b => b.count || 0));
-  document.getElementById('spark-sum').textContent = `${C.fmt(hourly.reduce((a,b) => a + (b.count||0), 0))} in last 24h`;
-  document.getElementById('ov-spark').innerHTML = hourly.map(b => {
-    const h = b.count ? Math.max(14, Math.round((b.count / maxH) * 100)) : 6;
-    return `<div class="spark-b ${b.count === maxH && b.count > 0 ? 'hi' : ''}" style="height:${h}%" title="${b.count} alerts"></div>`;
-  }).join('');
-  const sev = ops.alerts?.by_severity || {};
-  document.getElementById('sev-summary').innerHTML = `
-    <span class="sev-pill sev-critical">Critical: ${C.fmt(sev.critical ?? 0)}</span>
-    <span class="sev-pill sev-high">High: ${C.fmt(sev.high ?? 0)}</span>
-    <span class="sev-pill sev-medium">Medium: ${C.fmt(sev.medium ?? 0)}</span>
-    <span class="sev-pill sev-low">Low: ${C.fmt(sev.low ?? 0)}</span>
-  `;
-
-  // Pipelines + Lakehouse/Cases stats
-  document.getElementById('ov-pipes').innerHTML = pipes.map(p =>
-    `<span class="pill ${p.ok ? 'ok' : ''}"><span class="dot ${p.ok ? 'ok' : 'err'}"></span>${C.esc(p.name)}</span>`
-  ).join('');
-  document.getElementById('ov-storage-line').textContent = s.gdrive?.ok
-    ? `Google Drive Lakehouse: ${s.gdrive.used_tb} / ${s.gdrive.total_tb} TiB (${s.gdrive.free_tb} TiB free)`
-    : 'Google Drive Lakehouse: unmounted';
-  document.getElementById('ov-cases-line').textContent = s.iris?.ok
-    ? `DFIR-IRIS: ${C.fmt(s.iris.cases_count)} cases · ${C.fmt(s.iris.alerts_count)} alerts · n8n: ${s.n8n?.active_workflows ?? 0}/${s.n8n?.total_workflows ?? 0} active`
-    : `DFIR-IRIS: offline · n8n: ${s.n8n?.active_workflows ?? 0}/${s.n8n?.total_workflows ?? 0} active`;
-
-  // GRR Banner + Endpoints view
-  const grrBanner = document.getElementById('grr-banner-pill');
-  grrBanner.className = 'pill ' + (s.grr?.ok ? 'ok' : '');
-  grrBanner.innerHTML = `<span class="dot ${s.grr?.ok ? 'ok' : 'err'}"></span>${s.grr?.ok ? `${grrOnline}/${grrTotal} clients online` : 'offline'}`;
-  if (s.grr?.ui_url) document.getElementById('grr-ui-link').href = s.grr.ui_url;
-
-  document.getElementById('ep-mount').innerHTML = eps.map(ep => {
-    const grr = ep.grr;
-    const recentFlows = (grr?.recent_flows || []).slice(0, 3);
-    return `<div class="ep-card">
-      <div class="app-top">
-        <div><strong>${C.esc(ep.name)}</strong> <span class="mono" style="color:var(--dim);font-size:11.5px">${C.esc(ep.ip)}</span></div>
-        <span class="pill ${ep.state === 'running' ? 'ok' : ''}">${C.esc(ep.state)}</span>
-      </div>
-      <div style="font-size:12px;color:var(--muted)">${C.esc(ep.role)}</div>
-      <div class="pipe-row">
-        <span class="pill ${ep.fleet?.status === 'online' ? 'ok' : ''}">Fleet: ${C.esc(ep.fleet?.status || 'n/a')}</span>
-        <span class="pill ${grr?.online ? 'ok' : ''}">GRR: ${grr?.online ? 'online' : 'offline'}</span>
-        ${grr?.client_id ? `<span class="pill">${C.esc(grr.client_id)}</span>` : ''}
-      </div>
-      ${grr?.last_seen ? `<div class="pal-sub">GRR last check-in: ${C.relTime(grr.last_seen)}</div>` : ''}
-      <div class="ep-actions">
-        ${grr ? `<button class="btn sm" onclick="runGrr('${C.esc(grr.client_id)}','ListProcesses','${C.esc(ep.name)}')">Processes</button>
-                 <button class="btn sm" onclick="runGrr('${C.esc(grr.client_id)}','Netstat','${C.esc(ep.name)}')">Netstat</button>
-                 <button class="btn sm" onclick="runGrr('${C.esc(grr.client_id)}','Interrogate','${C.esc(ep.name)}')">Interrogate</button>
-                 <button class="btn sm" onclick="runGrr('${C.esc(grr.client_id)}','CollectHardwareInfo','${C.esc(ep.name)}')">Hardware</button>
-                 <button class="btn sm" onclick="runGrr('${C.esc(grr.client_id)}','ListRunningServices','${C.esc(ep.name)}')">Services</button>
-                 <a class="btn sm" href="${C.esc(grr.ui_url)}" target="_blank" rel="noopener">GRR Client ↗</a>` : ''}
-        <a class="btn sm" href="${C.esc(ep.guac_url)}" target="_blank" rel="noopener">${C.esc(ep.protocol)} Console ↗</a>
-      </div>
-      ${recentFlows.length ? `<div class="grr-flows">
-        <div class="mono" style="font-size:10px;color:var(--dim);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:2px">Recent GRR Flows</div>
-        ${recentFlows.map(fl => `<div class="grr-flow-row">
-          <button type="button" onclick="openGrrFlow('${C.esc(grr.client_id)}','${C.esc(fl.flow_id)}','${C.esc(fl.name)}','${C.esc(ep.name)}','${C.esc(fl.ui_url)}')" style="background:none;border:none;color:var(--text);cursor:pointer;padding:0;font-size:11.5px;text-align:left;display:flex;align-items:center;gap:6px">
-            <span class="dot ${fl.state === 'TERMINATED' ? 'ok' : (fl.state === 'ERROR' ? 'err' : 'warn')}"></span>
-            <span class="mono">${C.esc(fl.name)}</span>
-          </button>
-          <span style="display:inline-flex;align-items:center;gap:6px">
-            <span class="pal-sub">${C.relTime(fl.started_at)}</span>
-            <a href="${C.esc(fl.ui_url)}" target="_blank" rel="noopener" class="pal-sub" style="text-decoration:none;color:var(--blue)">↗</a>
-          </span>
-        </div>`).join('')}
-      </div>` : ''}
-    </div>`;
-  }).join('');
-
-  // Purple & MITRE
-  const latest = ops.purple?.latest_run;
-  document.getElementById('pf-summary').textContent = latest
-    ? `Latest run "${latest.campaign_id}": ${latest.overall_score_pct}% detection score (${latest.detected_count}/${latest.total_steps} detected)`
-    : 'No campaign runs yet.';
-  document.getElementById('mitre-mount').innerHTML = (m.tactics || []).filter(t => t.techniques.length).map(t => `
-    <div style="background:#08090d;border:1px solid var(--border);border-radius:8px;padding:10px">
-      <div class="mono" style="font-size:10.5px;color:var(--dim);margin-bottom:8px;text-transform:uppercase">${C.esc(t.tactic)} (${t.techniques.length})</div>
-      ${t.techniques.map(tc => {
-        const vs = tc.validation_status;
-        const bg = vs === 'verified' ? 'rgba(74,222,128,0.12)'
-          : vs === 'network_only' ? 'rgba(251,191,36,0.13)'
-          : vs === 'missed' ? 'rgba(248,113,113,0.11)'
-          : 'rgba(255,255,255,0.04)';
-        const bd = vs === 'verified' ? 'rgba(74,222,128,0.38)'
-          : vs === 'network_only' ? 'rgba(251,191,36,0.45)'
-          : vs === 'missed' ? 'rgba(248,113,113,0.34)'
-          : 'var(--border)';
-        const badge = vs === 'verified' ? '<span class="mono" style="font-size:9.5px;color:var(--green)">verified</span>'
-          : vs === 'network_only' ? '<span class="mono" style="font-size:9.5px;color:var(--amber)">net-only</span>'
-          : vs === 'missed' ? '<span class="mono" style="font-size:9.5px;color:var(--red)">missed</span>'
-          : '';
-        return `<div style="padding:5px 7px;margin-bottom:5px;border-radius:5px;font-size:11.5px;background:${bg};border:1px solid ${bd}">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-          <span class="mono" style="font-weight:600;color:#fff">${C.esc(tc.id)}</span>
-          ${badge}
-        </div>
-        <div style="color:var(--muted);font-size:11px">${C.esc(tc.name)}</div>
-      </div>`;
-      }).join('')}
-    </div>`).join('');
-
-  // Hosts & Ingestion
-  document.getElementById('hosts-mount').innerHTML = (ops.hosts || []).map(h => `
-    <div class="card card-pad">
-      <div class="app-top" style="margin-bottom:10px"><strong>${C.esc(h.name)}</strong><span class="mono" style="font-size:11px;color:var(--dim)">${C.esc(h.ip)}</span></div>
-      <div style="font-size:12px;color:var(--muted);margin-bottom:8px">RAM ${h.mem_used_gb}/${h.mem_total_gb} GB (${h.mem_pct}%)<div class="bar-t"><div class="bar-f" style="width:${h.mem_pct}%"></div></div></div>
-      <div style="font-size:12px;color:var(--muted);margin-bottom:8px">Disk ${h.disk_used_gb}/${h.disk_total_gb} GB (${h.disk_pct}%)<div class="bar-t"><div class="bar-f" style="width:${h.disk_pct}%"></div></div></div>
-      <div class="pal-sub">Load ${h.load_1m} · Docker ${h.containers_running}/${h.containers_total} · Up ${C.esc(h.uptime)}</div>
-    </div>`).join('');
-
-  document.getElementById('ingest-mount').innerHTML = (ops.ingestion?.hosts || []).map(row => `<tr>
-    <td class="mono" style="font-weight:600">${C.esc(row.host)}</td>
-    <td class="mono">${C.fmt(row.elastic_24h)}</td>
-    <td class="mono">${C.fmt(row.clickhouse_rows)}</td>
-    <td class="mono" style="color:var(--dim)">${C.esc(row.clickhouse_latest || '—')}</td>
-    <td><span class="pill ${row.status === 'synced' ? 'ok' : ''}">${C.esc(row.status)}</span></td>
-  </tr>`).join('');
-
-  document.getElementById('sync-meta').textContent = `Updated ${new Date().toLocaleTimeString()}`;
-  requestAnimationFrame(drawTopologyLinks);
+  if (s.gdrive) {
+    document.getElementById('inf-lake').innerHTML = s.gdrive.ok
+      ? `<strong>Lakehouse</strong> ${C.esc(s.gdrive.free_tb)} TiB free`
+      : '<strong>Lakehouse</strong> unmounted';
+  }
+  if (state.status || state.ops) {
+    const now = new Date();
+    const hhmmss = now.toTimeString().slice(0, 8);
+    document.getElementById('sync-ts').textContent = `Updated ${hhmmss}`;
+  }
 }
 
-function openGrrFlow(cid, flowId, flowName, host, uiUrl) {
-  document.getElementById('grr-overlay').classList.add('open');
-  document.getElementById('grr-title').textContent = `GRR ${flowName} — ${host}`;
-  document.getElementById('grr-sub').textContent = `${cid} · Flow ${flowId}`;
-  document.getElementById('grr-modal-open').href = uiUrl || `${C.GRR_URL}v2/clients/${cid}/flows/${flowId}`;
-  document.getElementById('grr-body').innerHTML = '<div style="color:var(--muted)">Loading GRR flow results…</div>';
-  clearInterval(grrTimer);
-  const poll = async () => {
-    const r = await C.fetchGrrFlow(cid, flowId);
-    if (!r.ok) {
-      document.getElementById('grr-body').innerHTML = `<div style="color:var(--red)">${C.esc(r.data.error || 'Failed to fetch flow results')}</div>`;
-      clearInterval(grrTimer);
-      return;
-    }
-    document.getElementById('grr-sub').textContent = `${r.data.flow_name} · ${r.data.state} · ${r.data.total_count} items`;
-    const items = r.data.results || [];
-    document.getElementById('grr-body').innerHTML = items.length
-      ? `<pre class="mono" style="margin:0;white-space:pre-wrap;color:#d4d4d8">${C.esc(JSON.stringify(items.slice(0, 25), null, 2))}</pre>`
-      : `<div style="color:var(--muted)">Waiting for Fleetspeak check-in (${C.esc(r.data.state)})…</div>`;
-    if (r.data.state === 'TERMINATED' || r.data.state === 'ERROR') clearInterval(grrTimer);
-  };
-  poll(); grrTimer = setInterval(poll, 2500);
+// Range Firewall Toggle
+async function toggleRange() {
+  if (state.rangeMode === 'unknown') return;
+  const next = state.rangeMode === 'airgap' ? 'nat' : 'airgap';
+  toast(`Switching range firewall to ${next.toUpperCase()}…`);
+  const res = await C.postAction('/api/actions/range-mode', { mode: next });
+  toast(res.ok ? `Range firewall set to ${next.toUpperCase()}` : (res.data.error || 'Failed to update range firewall'));
+  if (res.ok) refresh(true);
 }
+document.getElementById('btn-range').addEventListener('click', toggleRange);
 
-async function runGrr(cid, flow, host) {
-  toast(`Starting GRR ${flow} on ${host}…`);
-  const res = await C.postAction('/api/actions/grr-triage', { client_id: cid, flow_name: flow });
-  if (!res.ok) { toast(res.data.error || 'GRR action requires Authelia session'); return; }
-  openGrrFlow(cid, res.data.flow_id, flow, host, res.data.ui_url);
-}
-
-// Command Palette
+// Command Palette (Ctrl+K)
 const palOv = document.getElementById('cmd-overlay');
 const palIn = document.getElementById('pal-in');
 const palList = document.getElementById('pal-list');
 const palCount = document.getElementById('pal-count');
 let palItems = [];
 let palIdx = 0;
-
-const PAL_ICONS = {
-  app: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>',
-  action: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
-  view: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>',
-};
 
 function updatePalSelection() {
   const nodes = palList.querySelectorAll('.pal-item');
@@ -1104,48 +1050,53 @@ function updatePalSelection() {
 
 function renderPalette() {
   const q = (palIn.value || '').trim().toLowerCase();
-  const svcs = state.status?.services || {};
-  const eps = state.ops?.endpoints || [];
+  const s = state.status?.services || {};
+  const eps = (state.ops?.endpoints && state.ops.endpoints.length)
+    ? state.ops.endpoints
+    : (state.status?.range?.vms || []);
+
   const catalog = [
     ...C.SOC_APPS.map(a => ({
       group: 'SOC Applications',
-      kind: 'app',
-      ok: C.appOnline(a, svcs),
+      dot: state.status ? C.appState(a, s) : '',
       title: a.name,
       sub: a.domain,
-      search: `${a.name} ${a.short} ${a.domain} ${a.tag} ${a.group} ${a.desc}`.toLowerCase(),
+      search: `${a.name} ${a.domain} ${a.group} ${a.desc}`.toLowerCase(),
       run: () => window.open(a.url, '_blank', 'noopener'),
     })),
     ...eps.map(ep => ({
       group: 'Cyber Range VMs',
-      kind: 'app',
-      ok: ep.state === 'running',
-      title: `${ep.name} (${ep.protocol} Console)`,
+      dot: ep.state === 'running' ? 'ok' : 'err',
+      title: `${ep.name} (${ep.protocol || 'Console'})`,
       sub: ep.ip,
-      search: `${ep.name} ${ep.ip} ${ep.role} ${ep.protocol} vm guacamole`.toLowerCase(),
+      search: `${ep.name} ${ep.ip} ${ROLE_LABELS[ep.name] || ep.role || ''} ${ep.protocol || ''} vm console`.toLowerCase(),
       run: () => window.open(ep.guac_url, '_blank', 'noopener'),
     })),
-    { group: 'SOC Actions', kind: 'action', title: 'Run On-Demand YARA & Threat-Intel Hunt', sub: 'yara-hunt', search: 'run yara ioc hunt scan malware', run: () => triggerYara() },
-    { group: 'SOC Actions', kind: 'action', title: 'Run PurpleForge BAS Quick Smoke (4 Techniques)', sub: 'soc-purple', search: 'purpleforge bas attack validation smoke campaign', run: async () => { const r = await C.postAction('/api/actions/purple-run', { campaign_id: 'quick_smoke' }); toast(r.ok ? 'PurpleForge quick_smoke started' : (r.data.error || 'Failed')); } },
-    { group: 'SOC Actions', kind: 'action', title: `Toggle Range Firewall (Current: ${state.rangeMode.toUpperCase()})`, sub: 'rangectl', search: 'toggle range firewall nat airgap isolation', run: () => toggleRange() },
-    { group: 'SOC Actions', kind: 'action', title: 'Force Refresh All Live Telemetry', sub: 'sync', search: 'refresh sync reload status telemetry', run: () => refresh(true) },
-    { group: 'Views', kind: 'view', title: 'Topology & Stats', sub: '#overview', search: 'topology map vms stats overview', run: () => switchView('overview') },
-    { group: 'Views', kind: 'view', title: 'GRR DFIR & Endpoints', sub: '#endpoints', search: 'grr rapid response dfir endpoints vms fleetspeak', run: () => switchView('endpoints') },
-    { group: 'Views', kind: 'view', title: 'PurpleForge & MITRE ATT&CK', sub: '#purple', search: 'purple mitre attack matrix coverage', run: () => switchView('purple') },
-    { group: 'Views', kind: 'view', title: 'Pipelines & Hosts', sub: '#infra', search: 'pipelines tetragon ebpf clickhouse hosts', run: () => switchView('infra') },
-    { group: 'HomeLab', kind: 'app', ok: true, title: 'HomeLab Main Page', sub: 'lab.frenzel.lol', search: 'homelab lab main page hub train chat misc', run: () => window.open('https://lab.frenzel.lol/', '_blank', 'noopener') },
-    { group: 'GitOps Repos', kind: 'app', ok: true, title: 'homelab', sub: 'github.com/PhilippFrenzel2005/homelab', search: 'gitops repo github homelab infra soc', run: () => window.open('https://github.com/PhilippFrenzel2005/homelab', '_blank', 'noopener') },
-    { group: 'GitOps Repos', kind: 'app', ok: true, title: 'soc-detections', sub: 'github.com/PhilippFrenzel2005/soc-detections', search: 'gitops repo github soc detections sigma dac rules', run: () => window.open('https://github.com/PhilippFrenzel2005/soc-detections', '_blank', 'noopener') },
-    { group: 'GitOps Repos', kind: 'app', ok: true, title: 'purple-writeups', sub: 'github.com/PhilippFrenzel2005/purple-writeups', search: 'gitops repo github purple writeups bas reports', run: () => window.open('https://github.com/PhilippFrenzel2005/purple-writeups', '_blank', 'noopener') },
+    ...REPOS.map(repo => ({
+      group: 'Repositories',
+      dot: '',
+      title: repo.name,
+      sub: repo.sub,
+      search: `${repo.name} github repo git`.toLowerCase(),
+      run: () => window.open(repo.url, '_blank', 'noopener'),
+    })),
+    {
+      group: 'Navigation',
+      dot: 'ok',
+      title: 'HomeLab',
+      sub: 'lab.frenzel.lol',
+      search: 'homelab lab.frenzel.lol home main'.toLowerCase(),
+      run: () => { window.location.href = 'https://lab.frenzel.lol/'; },
+    },
   ];
 
   palItems = catalog.filter(x => !q || x.search.includes(q));
   palIdx = 0;
-  palCount.textContent = `${palItems.length}`;
+  palCount.textContent = `${palItems.length} ${palItems.length === 1 ? 'result' : 'results'}`;
   palList.innerHTML = '';
 
   if (!palItems.length) {
-    palList.innerHTML = '<div style="padding:26px;text-align:center;color:var(--dim);font-size:13px">No matching apps or commands.</div>';
+    palList.innerHTML = '<div style="padding:24px;text-align:center;color:var(--dim);font-size:13px">No matching links.</div>';
     return;
   }
 
@@ -1160,59 +1111,49 @@ function renderPalette() {
     }
     const row = document.createElement('div');
     row.className = 'pal-item' + (idx === 0 ? ' sel' : '');
+    const dotHtml = item.dot ? `<span class="dot ${item.dot}"></span>` : '';
     row.innerHTML = `
-      <span class="pal-item-l">
-        <span class="pal-ico">${PAL_ICONS[item.kind] || PAL_ICONS.view}</span>
-        ${item.kind === 'app' ? `<span class="dot ${item.ok ? 'ok' : 'err'}"></span>` : ''}
-        <span class="pal-title">${C.esc(item.title)}</span>
-      </span>
-      <span class="pal-item-r">
-        <span class="pal-sub">${C.esc(item.sub)}</span>
-        <span class="kbd pal-ret">↵</span>
-      </span>`;
+      <span class="pal-item-l">${dotHtml}<span class="pal-title">${C.esc(item.title)}</span></span>
+      <span class="pal-sub">${C.esc(item.sub)}</span>
+    `;
     row.onmouseenter = () => { palIdx = idx; updatePalSelection(); };
     row.onclick = () => { palOv.classList.remove('open'); item.run(); };
     palList.appendChild(row);
   });
 }
 
-function openPalette() { palOv.classList.add('open'); palIn.value = ''; renderPalette(); setTimeout(() => palIn.focus(), 10); }
-document.getElementById('open-cmd').onclick = openPalette;
-palOv.onclick = (e) => { if (e.target === palOv) palOv.classList.remove('open'); };
-palIn.oninput = renderPalette;
-palIn.onkeydown = (e) => {
-  if (e.key === 'ArrowDown') { e.preventDefault(); if (palItems.length) { palIdx = (palIdx + 1) % palItems.length; updatePalSelection(); } }
-  else if (e.key === 'ArrowUp') { e.preventDefault(); if (palItems.length) { palIdx = (palIdx - 1 + palItems.length) % palItems.length; updatePalSelection(); } }
-  else if (e.key === 'Enter' && palItems[palIdx]) { e.preventDefault(); const fn = palItems[palIdx].run; palOv.classList.remove('open'); fn(); }
-};
-document.getElementById('grr-close').onclick = () => { clearInterval(grrTimer); document.getElementById('grr-overlay').classList.remove('open'); };
-document.getElementById('grr-overlay').onclick = (e) => { if (e.target.id === 'grr-overlay') { clearInterval(grrTimer); e.target.classList.remove('open'); } };
-document.addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
-  else if (e.key === 'Escape') { palOv.classList.remove('open'); document.getElementById('grr-overlay').classList.remove('open'); clearInterval(grrTimer); }
-});
+function openPalette() {
+  palOv.classList.add('open');
+  palIn.value = '';
+  renderPalette();
+  setTimeout(() => palIn.focus(), 10);
+}
 
-async function triggerYara() {
-  toast('Triggering YARA & Threat-Intel hunt…');
-  const r = await C.postAction('/api/actions/yara-hunt');
-  toast(r.ok ? 'YARA hunt triggered on daybreak' : (r.data.error || 'Failed'));
-}
-async function toggleRange() {
-  const next = state.rangeMode === 'airgap' ? 'nat' : 'airgap';
-  toast(`Switching range firewall to ${next.toUpperCase()}…`);
-  const r = await C.postAction('/api/actions/range-mode', { mode: next });
-  toast(r.ok ? `Range set to ${next.toUpperCase()}` : (r.data.error || 'Failed'));
-  if (r.ok) refresh(true);
-}
-document.getElementById('btn-yara').onclick = triggerYara;
-document.getElementById('btn-range').onclick = toggleRange;
-document.getElementById('btn-refresh').onclick = () => refresh(true);
-document.getElementById('pf-run').onclick = async () => {
-  const cid = document.getElementById('pf-sel').value;
-  toast(`Starting PurpleForge ${cid}…`);
-  const r = await C.postAction('/api/actions/purple-run', { campaign_id: cid });
-  toast(r.ok ? `PurpleForge ${cid} started` : (r.data.error || 'Failed'));
-};
+document.getElementById('open-cmd').addEventListener('click', openPalette);
+palOv.addEventListener('click', (e) => { if (e.target === palOv) palOv.classList.remove('open'); });
+palIn.addEventListener('input', renderPalette);
+palIn.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    if (palItems.length) { palIdx = (palIdx + 1) % palItems.length; updatePalSelection(); }
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (palItems.length) { palIdx = (palIdx - 1 + palItems.length) % palItems.length; updatePalSelection(); }
+  } else if (e.key === 'Enter' && palItems[palIdx]) {
+    e.preventDefault();
+    const fn = palItems[palIdx].run;
+    palOv.classList.remove('open');
+    fn();
+  }
+});
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    openPalette();
+  } else if (e.key === 'Escape') {
+    palOv.classList.remove('open');
+  }
+});
 
 async function refresh(force = false) {
   try {
@@ -1220,12 +1161,12 @@ async function refresh(force = false) {
     if (res.status) state.status = res.status;
     if (res.ops) state.ops = res.ops;
     renderAll();
-  } catch (err) {
-    document.getElementById('sync-meta').textContent = 'Sync error';
+  } catch {
+    // keep last known telemetry on transient network error
   }
 }
 
-switchView(resolveHashView(), false);
+renderAll();
 refresh(false);
 setInterval(() => refresh(false), 30000);
 </script>

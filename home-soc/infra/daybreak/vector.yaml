@@ -1,15 +1,8 @@
 sources:
-  wazuh_archives:
-    type: file
-    include:
-      - /var/lib/wazuh-logs/archives/archives.json
-    read_from: end
-
-  wazuh_alerts:
-    type: file
-    include:
-      - /var/lib/wazuh-logs/alerts/alerts.json
-    read_from: end
+  range_syslog:
+    type: syslog
+    address: 192.168.178.129:5514
+    mode: tcp
 
   detector_verdicts_file:
     type: file
@@ -18,69 +11,45 @@ sources:
     read_from: beginning
 
 transforms:
-  wazuh_to_ocsf:
+  syslog_to_ecs:
     type: remap
     inputs:
-      - wazuh_archives
-      - wazuh_alerts
+      - range_syslog
     source: |
-      parsed, err = parse_json(.message)
-      if err != null { abort }
-      agent_name = to_string(parsed.agent.name) ?? "daybreak"
-      rule_lvl = to_int(parsed.rule.level) ?? 0
-      sev = if rule_lvl >= 13 {
-        "critical"
-      } else if rule_lvl >= 10 {
-        "high"
-      } else if rule_lvl >= 7 {
-        "medium"
-      } else if rule_lvl >= 4 {
-        "low"
-      } else {
-        "informational"
-      }
+      out = {}
+      out."@timestamp" = format_timestamp!(now(), "%+")
+      out.ecs = {"version": "8.11.0"}
+      out.event = {"module": "system", "dataset": "system.syslog", "kind": "event", "category": ["host"]}
+      out.host = {"name": to_string(.hostname) ?? "range-linux"}
+      out.process = {"name": to_string(.appname) ?? "syslog"}
+      out.message = to_string(.message) ?? ""
+      . = out
 
-      ev_code = to_string(parsed.data.win.system.eventID) ?? to_string(parsed.rule.id) ?? ""
-      proc_guid = to_string(parsed.data.win.eventdata.processGuid) ?? to_string(parsed.data.audit.pid) ?? ""
-      parent_guid = to_string(parsed.data.win.eventdata.parentProcessGuid) ?? to_string(parsed.data.audit.ppid) ?? ""
-      proc_path = to_string(parsed.data.win.eventdata.image) ?? to_string(parsed.data.audit.exe) ?? to_string(parsed.decoder.name) ?? ""
-      parent_path = to_string(parsed.data.win.eventdata.parentImage) ?? ""
-      cmd = to_string(parsed.data.win.eventdata.commandLine) ?? to_string(parsed.full_log) ?? ""
-      actor = to_string(parsed.data.win.eventdata.user) ?? to_string(parsed.data.win.eventdata.subjectUserName) ?? to_string(parsed.data.srcuser) ?? ""
-      target_u = to_string(parsed.data.win.eventdata.targetUserName) ?? to_string(parsed.data.dstuser) ?? ""
-      f_path = to_string(parsed.data.win.eventdata.targetFilename) ?? to_string(parsed.syscheck.path) ?? ""
-      s_ip = to_string(parsed.data.win.eventdata.sourceIp) ?? to_string(parsed.data.srcip) ?? ""
-      d_ip = to_string(parsed.data.win.eventdata.destinationIp) ?? to_string(parsed.data.dstip) ?? ""
-      d_port = to_int(parsed.data.win.eventdata.destinationPort) ?? to_int(parsed.data.dstport) ?? 0
-
-      cls = if f_path != "" {
-        "file_activity"
-      } else if d_ip != "" {
-        "network_activity"
-      } else {
-        "process_activity"
-      }
-
+  syslog_to_ocsf:
+    type: remap
+    inputs:
+      - range_syslog
+    source: |
       out = {}
       out.event_uid = uuid_v4()
-      out.class_name = cls
-      out.event_code = ev_code
-      out.severity = sev
-      out.rule_id = to_string(parsed.rule.id) ?? ""
-      out.rule_title = to_string(parsed.rule.description) ?? ""
-      out.host_name = agent_name
-      out.actor_user = actor
-      out.target_user = target_u
-      out.process_uid = proc_guid
-      out.parent_process_uid = parent_guid
-      out.process_path = proc_path
-      out.parent_process_path = parent_path
-      out.cmd_line = cmd
-      out.file_path = f_path
-      out.src_ip = s_ip
-      out.dst_ip = d_ip
-      out.dst_port = d_port
-      out.raw_json = encode_json(parsed)
+      out.class_name = "process_activity"
+      out.event_code = to_string(.appname) ?? "syslog"
+      out.severity = "informational"
+      out.rule_id = ""
+      out.rule_title = ""
+      out.host_name = to_string(.hostname) ?? "range-linux"
+      out.actor_user = ""
+      out.target_user = ""
+      out.process_uid = ""
+      out.parent_process_uid = ""
+      out.process_path = to_string(.appname) ?? ""
+      out.parent_process_path = ""
+      out.cmd_line = to_string(.message) ?? ""
+      out.file_path = ""
+      out.src_ip = to_string(.source_ip) ?? ""
+      out.dst_ip = ""
+      out.dst_port = 0
+      out.raw_json = encode_json(.)
       . = out
 
   verdicts_to_ch:
@@ -92,6 +61,13 @@ transforms:
       if err != null { abort }
       out = {}
       out.verdict_id = to_string(v.verdict_id) ?? uuid_v4()
+      epoch_ms = to_int(round((to_float(v.created_epoch) ?? 0.0) * 1000.0))
+      if epoch_ms > 0 {
+        ts, ts_err = from_unix_timestamp(epoch_ms, unit: "milliseconds")
+        if ts_err == null {
+          out.created_dt = format_timestamp!(ts, "%Y-%m-%d %H:%M:%S%.3f")
+        }
+      }
       out.window_id = to_string(v.window_id) ?? ""
       out.host_name = to_string(v.host_name) ?? ""
       out.detector_id = to_string(v.detector_id) ?? ""
@@ -100,14 +76,30 @@ transforms:
       out.summary = to_string(v.summary) ?? ""
       out.scores_json = encode_json(v.scores)
       out.attributions_json = encode_json(v.attributions)
-      out.mitre_ids = v.mitre_ids
+      out.mitre_ids = if is_array(v.mitre_ids) { v.mitre_ids } else { [] }
       . = out
 
 sinks:
-  clickhouse_ocsf_events:
+  elasticsearch_syslog_ecs:
+    type: elasticsearch
+    inputs:
+      - syslog_to_ecs
+    endpoints:
+      - http://192.168.178.130:9200
+    mode: data_stream
+    data_stream:
+      type: logs
+      dataset: system.syslog
+      namespace: default
+    auth:
+      strategy: basic
+      user: elastic
+      password: "${ELASTIC_PASSWORD}"
+
+  clickhouse_ocsf:
     type: clickhouse
     inputs:
-      - wazuh_to_ocsf
+      - syslog_to_ocsf
     endpoint: http://192.168.178.130:8123
     database: soc
     table: ocsf_events
@@ -116,8 +108,11 @@ sinks:
       user: soc_writer
       password: "${CLICKHOUSE_WRITER_PASSWORD}"
     skip_unknown_fields: true
+    batch:
+      max_bytes: 5242880
+      timeout_secs: 15
 
-  clickhouse_verdicts:
+  clickhouse_detector_verdicts:
     type: clickhouse
     inputs:
       - verdicts_to_ch
@@ -129,14 +124,17 @@ sinks:
       user: soc_writer
       password: "${CLICKHOUSE_WRITER_PASSWORD}"
     skip_unknown_fields: true
+    batch:
+      max_events: 50
+      timeout_secs: 5
 
-  local_detector_bus:
+  detector_bus:
     type: http
     inputs:
-      - wazuh_to_ocsf
+      - syslog_to_ocsf
     uri: http://127.0.0.1:8905/v1/ingest
     encoding:
       codec: json
     batch:
-      max_events: 10
+      max_events: 20
       timeout_secs: 1

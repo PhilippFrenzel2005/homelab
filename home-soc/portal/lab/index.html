@@ -145,7 +145,7 @@
           </div>
           <span class="arrow">↗</span>
         </div>
-        <p class="desc">Security Operations Center — Elastic SIEM, GRR DFIR, Cyber Range, PurpleForge &amp; SOAR.</p>
+        <p class="desc">Security Operations Center — DFIR-IRIS, Elastic SIEM, n8n SOAR, GRR DFIR &amp; Cyber Range.</p>
         <div class="foot">
           <span class="stat"><span class="dot" id="d-soc"></span><span id="s-soc">Checking…</span></span>
           <span>SOC</span>
@@ -272,7 +272,7 @@ async function poll() {
     const svcs = data.services || {};
     const rng = data.range || {};
 
-    const socKeys = ['elastic', 'nocobase', 'n8n', 'grr', 'arkime', 'opencti', 'bloodhound', 'caldera', 'cape', 'vectr', 'guacamole', 'detector_bus'];
+    const socKeys = ['elastic', 'iris', 'n8n', 'grr', 'arkime', 'opencti', 'bloodhound', 'caldera', 'cape', 'vectr', 'guacamole', 'detector_bus'];
     const socUp = socKeys.filter(k => svcs[k]?.ok).length;
     const grrTxt = svcs.grr?.ok ? ` · ${svcs.grr.online_count ?? svcs.grr.clients_count ?? 0} GRR` : '';
     setStat('soc', socUp > 0, `${socUp}/${socKeys.length} online${grrTxt} · ${rng.running ?? 0}/${rng.total ?? 4} VMs`);

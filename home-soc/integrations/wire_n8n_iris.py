@@ -45,17 +45,34 @@ DEFAULT_GRR_FALLBACK_URL = "https://100.81.76.81:8889"
 DEFAULT_ALERT_INDEX = ".internal.alerts-security.alerts-default-000001"
 OPENROUTER_CRED_NAME = "OpenRouter DeepSeek V4.1 Flash"
 
-# Verified against DFIR-IRIS v2.4.25 source/app/post_init.py (1-based SERIAL IDs).
-# Severity order in post_init.py:
-#   1=Unspecified, 2=Informational, 3=Low, 4=Medium, 5=High, 6=Critical
+# Verified against live DFIR-IRIS v2.4.29 /manage/severities/list:
+#   1=Medium, 2=Unspecified, 3=Informational, 4=Low, 5=High, 6=Critical
 IRIS_SEVERITY_MAP: dict[str, int] = {
-    "unspecified": 1,
-    "informational": 2,
-    "info": 2,
-    "low": 3,
-    "medium": 4,
+    "medium": 1,
+    "unspecified": 2,
+    "informational": 3,
+    "info": 3,
+    "low": 4,
     "high": 5,
     "critical": 6,
+}
+
+# Verified against live DFIR-IRIS v2.4.29 /manage/case-classifications/list:
+IRIS_CASE_CLASSIFICATION_IDS: dict[str, int] = {
+    "ransomware": 6,              # malicious-code:ransomware
+    "trojan_malware": 7,          # malicious-code:trojan-malware
+    "rootkit": 10,                # malicious-code:rootkit
+    "scanner": 11,                # information-gathering:scanner
+    "sniffing": 12,               # information-gathering:sniffing
+    "exploit_known_vuln": 14,     # intrusion-attempts:exploit-known-vuln
+    "login_attempts": 15,         # intrusion-attempts:login-attempts
+    "new_attack_signature": 16,   # intrusion-attempts:new-attack-signature
+    "privileged_compromise": 17,  # intrusion:privileged-account-compromise
+    "unprivileged_compromise": 18,  # intrusion:unprivileged-account-compromise
+    "domain_compromise": 20,      # intrusion:domain-compromise
+    "dos": 22,                    # availability:dos
+    "unauthorised_access": 26,    # information-content-security:Unauthorised-information-access
+    "phishing": 30,               # fraud:phishing
 }
 
 # AlertStatus order in DFIR-IRIS v2.4.25 post_init.py:
@@ -152,6 +169,57 @@ def infer_asset_type_id(host_name: str) -> int:
     return IRIS_ASSET_TYPE_IDS["linux_server"]
 
 
+def infer_case_classification_id(
+    *,
+    mitre_tactics: list[str] | str | None = None,
+    mitre_techniques: list[str] | str | None = None,
+    rule_name: str = "",
+    host_name: str = "",
+) -> int:
+    """Map MITRE ATT&CK tactics/techniques and rule context to a live DFIR-IRIS classification ID."""
+    tactics = (
+        [t.strip().lower() for t in mitre_tactics.split(",") if t.strip()]
+        if isinstance(mitre_tactics, str)
+        else [str(t).strip().lower() for t in (mitre_tactics or []) if str(t).strip()]
+    )
+    techniques = (
+        [t.strip().upper() for t in mitre_techniques.split(",") if t.strip()]
+        if isinstance(mitre_techniques, str)
+        else [str(t).strip().upper() for t in (mitre_techniques or []) if str(t).strip()]
+    )
+    blob = f"{' '.join(tactics)} {' '.join(techniques).lower()} {rule_name.lower()} {host_name.lower()}"
+
+    if any(t.startswith("T1486") for t in techniques) or "ransomware" in blob:
+        return IRIS_CASE_CLASSIFICATION_IDS["ransomware"]
+    if any(t.startswith("T1566") for t in techniques) or "phish" in blob:
+        return IRIS_CASE_CLASSIFICATION_IDS["phishing"]
+    if any(t.startswith(("T1558", "T1003.006")) for t in techniques) or "kerberoast" in blob or "dcsync" in blob or "win-dc" in blob:
+        return IRIS_CASE_CLASSIFICATION_IDS["domain_compromise"]
+    if (
+        any(t.startswith(("T1021", "T1003", "T1548", "T1078", "T1550")) for t in techniques)
+        or any(k in tactics for k in ("lateral movement", "credential access", "privilege escalation"))
+        or any(k in blob for k in ("winrm", "lsass", "mimikatz", "credential", "lateral movement", "sudo"))
+    ):
+        return IRIS_CASE_CLASSIFICATION_IDS["privileged_compromise"]
+    if any(t.startswith("T1110") for t in techniques) or "brute" in blob or "login" in blob:
+        return IRIS_CASE_CLASSIFICATION_IDS["login_attempts"]
+    if any(t.startswith("T1014") for t in techniques) or "rootkit" in blob or "ebpf" in blob:
+        return IRIS_CASE_CLASSIFICATION_IDS["rootkit"]
+    if (
+        any(t.startswith(("T1059", "T1071", "T1105", "T1204")) for t in techniques)
+        or any(k in tactics for k in ("command and control", "execution"))
+        or any(k in blob for k in ("malware", "yara", "trojan", "beacon", "reverse shell"))
+    ):
+        return IRIS_CASE_CLASSIFICATION_IDS["trojan_malware"]
+    if any(t.startswith(("T1046", "T1595")) for t in techniques) or any(k in tactics for k in ("reconnaissance", "discovery")):
+        return IRIS_CASE_CLASSIFICATION_IDS["scanner"]
+    if any(t.startswith(("T1041", "T1048")) for t in techniques) or any(k in tactics for k in ("exfiltration", "collection")):
+        return IRIS_CASE_CLASSIFICATION_IDS["unauthorised_access"]
+    if any(t.startswith("T1190") for t in techniques) or "initial access" in tactics or "exploit" in blob:
+        return IRIS_CASE_CLASSIFICATION_IDS["exploit_known_vuln"]
+    return IRIS_CASE_CLASSIFICATION_IDS["new_attack_signature"]
+
+
 def _is_valid_ip(value: str) -> bool:
     if not value:
         return False
@@ -163,15 +231,47 @@ def _is_valid_ip(value: str) -> bool:
 
 
 def _extract_ip(alert: dict[str, Any], field: str, raw_key: str) -> str:
-    direct = str(alert.get(field) or "").strip()
-    if direct:
-        return direct
+    direct = alert.get(field)
+    if isinstance(direct, list):
+        for item in direct:
+            s = str(item or "").strip()
+            if _is_valid_ip(s):
+                return s
+    elif direct:
+        s = str(direct).strip()
+        if s:
+            return s
     raw = alert.get("raw_alert")
     if isinstance(raw, dict):
         nested = raw.get(raw_key)
-        if isinstance(nested, dict) and nested.get("ip"):
-            return str(nested["ip"]).strip()
+        val = nested.get("ip") if isinstance(nested, dict) else raw.get(f"{raw_key}.ip")
+        if isinstance(val, list):
+            for item in val:
+                s = str(item or "").strip()
+                if _is_valid_ip(s):
+                    return s
+        elif val:
+            return str(val).strip()
     return ""
+
+
+def _extract_host_ip(alert: dict[str, Any]) -> str:
+    """Resolve victim host IP with priority: host_ip -> raw_alert.host.ip -> dest_ip -> source_ip."""
+    host_ip = _extract_ip(alert, "host_ip", "host")
+    if _is_valid_ip(host_ip):
+        return host_ip
+    dst_ip = _extract_ip(alert, "dest_ip", "destination")
+    if _is_valid_ip(dst_ip):
+        return dst_ip
+    src_ip = _extract_ip(alert, "source_ip", "source")
+    if _is_valid_ip(src_ip):
+        return src_ip
+    return ""
+
+
+def _encode_parens(url: str) -> str:
+    """Percent-encode '(' and ')' so Showdown Markdown parsers never truncate RISON URLs."""
+    return url.replace("(", "%28").replace(")", "%29")
 
 
 def _parse_iso_timestamp(ts: str | None) -> datetime | None:
@@ -225,14 +325,16 @@ def build_pivot_links(
         mitre_list = []
 
     raw_alert = alert.get("raw_alert") if isinstance(alert.get("raw_alert"), dict) else {}
-    kibana_alert_url = str(
-        alert.get("kibana_url")
-        or alert.get("kibana_alert_url")
-        or raw_alert.get("kibana.alert.url")
-        or (
-            f"{kibana_base}/app/security/alerts"
-            f"?flyout=(preview:!(),right:(id:document-details-right,"
-            f"params:(id:'{alert_id}',indexName:{alert_index},scopeId:alerts-page)))"
+    kibana_alert_url = _encode_parens(
+        str(
+            alert.get("kibana_url")
+            or alert.get("kibana_alert_url")
+            or raw_alert.get("kibana.alert.url")
+            or (
+                f"{kibana_base}/app/security/alerts"
+                f"?flyout=(preview:!(),right:(id:document-details-right,"
+                f"params:(id:'{alert_id}',indexName:{alert_index},scopeId:alerts-page)))"
+            )
         )
     )
 
@@ -245,7 +347,7 @@ def build_pivot_links(
         time_rison = "from:now-15m,to:now"
 
     host_kql = f'host.name:"{host_name}"'
-    kibana_host_discover_url = (
+    kibana_host_discover_url = _encode_parens(
         f"{kibana_base}/app/discover#/?_g=(time:({time_rison}))"
         f"&_a=(query:(language:kuery,query:'{_rison_quote(host_kql)}'))"
     )
@@ -257,7 +359,7 @@ def build_pivot_links(
     else:
         rule_mitre_kql = f'kibana.alert.rule.name:"{rule_escaped}"'
 
-    kibana_rule_mitre_url = (
+    kibana_rule_mitre_url = _encode_parens(
         f"{kibana_base}/app/discover#/?_g=(time:(from:now-24h,to:now))"
         f"&_a=(query:(language:kuery,query:'{_rison_quote(rule_mitre_kql)}'))"
     )
@@ -285,7 +387,7 @@ def build_pivot_links(
 
 
 def render_pivot_links_markdown(links: dict[str, str], alert: dict[str, Any]) -> str:
-    """Render clickable Investigation Pivot Links in Markdown for IRIS descriptions/notes."""
+    """Render clickable Investigation Pivot Links compatible with IRIS Showdown & filterXSS."""
     host_name = str(alert.get("host_name") or "unknown-host").strip() or "unknown-host"
     src_ip = _extract_ip(alert, "source_ip", "source")
     dst_ip = _extract_ip(alert, "dest_ip", "destination")
@@ -293,11 +395,11 @@ def render_pivot_links_markdown(links: dict[str, str], alert: dict[str, Any]) ->
 
     lines = [
         "### Investigation Pivot Links",
-        f"- **Kibana Security Alert:** [Open Detection in Elastic]({links['kibana_alert_url']})",
-        f"- **Kibana Discover — Host Timeline (±15m):** [`host.name:\"{host_name}\"`]({links['kibana_host_discover_url']})",
-        f"- **Kibana Discover — Rule / MITRE Search:** [Search Related Detections]({links['kibana_rule_mitre_url']})",
-        f"- **Arkime Full PCAP Session Pivot:** [Inspect PCAP (`{ip_label}`)]({links['arkime_pcap_url']})",
-        f"- **GRR Live DFIR Endpoint:** [Open GRR Rapid Response (`{host_name}`)]({links['grr_endpoint_url']})",
+        f'- **Kibana Security Alert:** <a href="{links["kibana_alert_url"]}" target="_blank">Open Detection in Elastic</a>',
+        f'- **Kibana Discover — Host Timeline (±15m):** <a href="{links["kibana_host_discover_url"]}" target="_blank"><code>host.name:"{host_name}"</code></a>',
+        f'- **Kibana Discover — Rule / MITRE Search:** <a href="{links["kibana_rule_mitre_url"]}" target="_blank">Search Related Detections</a>',
+        f'- **Arkime Full PCAP Session Pivot:** <a href="{links["arkime_pcap_url"]}" target="_blank">Inspect PCAP (<code>{ip_label}</code>)</a>',
+        f'- **GRR Live DFIR Endpoint:** <a href="{links["grr_endpoint_url"]}" target="_blank">Open GRR Rapid Response (<code>{host_name}</code>)</a>',
     ]
     return "\n".join(lines)
 
@@ -376,10 +478,9 @@ def build_iris_alert_payload(alert: dict[str, Any]) -> dict[str, Any]:
             "asset_type_id": infer_asset_type_id(host_name),
             "asset_tags": "elastic-security,host",
         }
-        if _is_valid_ip(src_ip):
-            asset_entry["asset_ip"] = src_ip
-        elif _is_valid_ip(dst_ip):
-            asset_entry["asset_ip"] = dst_ip
+        resolved_host_ip = _extract_host_ip(alert)
+        if _is_valid_ip(resolved_host_ip):
+            asset_entry["asset_ip"] = resolved_host_ip
         assets.append(asset_entry)
 
     title = str(alert.get("summary") or f"[Elastic {severity.upper()}] {rule_name} ({host_name})")[:240]
@@ -571,7 +672,7 @@ const ensureCaseNoteDirectory = async (caseId, dirName = 'SOC Automation & AI Tr
   try {
     const existing = await irisReq('GET', `case/notes/directories/filter?cid=${caseId}`);
     const dirs = (existing && Array.isArray(existing.data)) ? existing.data : [];
-    const match = dirs.find(d => String(d.name || '').toLowerCase() === dirName.toLowerCase()) || dirs[0];
+    const match = dirs.find(d => String(d.name || '').toLowerCase() === dirName.toLowerCase());
     if (match && match.id) return Number(match.id);
   } catch (_) {}
   const created = await irisReq('POST', `case/notes/directories/add?cid=${caseId}`, {
@@ -589,6 +690,19 @@ const addIrisCaseNote = async (caseId, title, content, dirName = 'SOC Automation
   };
   if (directoryId) body.directory_id = directoryId;
   return await irisReq('POST', `case/notes/add?cid=${caseId}`, body);
+};
+
+const appendIrisAlertNote = async (irisAlertId, newSectionMd, extraFields = {}) => {
+  let existingNote = '';
+  try {
+    const cur = await irisReq('GET', `alerts/${irisAlertId}`);
+    existingNote = String((cur && cur.data && cur.data.alert_note) || '').trim();
+  } catch (_) {}
+  const combined = [existingNote, String(newSectionMd || '').trim()].filter(Boolean).join('\n\n---\n\n').slice(0, 10000);
+  return await irisReq('POST', `alerts/update/${irisAlertId}`, {
+    ...extraFields,
+    alert_note: combined,
+  });
 };
 
 const addIrisTimelineEvent = async (caseId, title, content, source, tags) => {
@@ -638,6 +752,8 @@ const hostName = String(body.host_name || 'unknown-host').trim() || 'unknown-hos
 const shortHost = hostName.toLowerCase().split('.')[0];
 const srcIp = String(body.source_ip || (body.raw_alert && body.raw_alert.source && body.raw_alert.source.ip) || '').trim();
 const dstIp = String(body.dest_ip || (body.raw_alert && body.raw_alert.destination && body.raw_alert.destination.ip) || '').trim();
+const rawHostIp = body.host_ip || (body.raw_alert && body.raw_alert.host && body.raw_alert.host.ip) || (body.raw_alert && body.raw_alert['host.ip']) || '';
+const hostIpList = Array.isArray(rawHostIp) ? rawHostIp : (rawHostIp ? [rawHostIp] : []);
 const detectedAt = String(body.detected_at || body.timestamp || nowIso).trim();
 const message = String(body.message || body.description || '').trim();
 
@@ -652,18 +768,20 @@ const isValidIp = (ip) => {
   if (!ip) return false;
   return /^(?:\d{1,3}\.){3}\d{1,3}$/.test(ip) || /^[0-9a-fA-F:]+:[0-9a-fA-F:]+$/.test(ip);
 };
+const hostIp = hostIpList.map(v => String(v || '').trim()).find(isValidIp) || '';
 
-// DFIR-IRIS v2.4.25 severity IDs: 1=Unspecified, 2=Informational, 3=Low, 4=Medium, 5=High, 6=Critical
+// Verified against live DFIR-IRIS v2.4.29 /manage/severities/list:
+// 1=Medium, 2=Unspecified, 3=Informational, 4=Low, 5=High, 6=Critical
 const severityMap = {
-  unspecified: 1,
-  informational: 2,
-  info: 2,
-  low: 3,
-  medium: 4,
+  medium: 1,
+  unspecified: 2,
+  informational: 3,
+  info: 3,
+  low: 4,
   high: 5,
   critical: 6,
 };
-const irisSeverityId = severityMap[severity] || 4;
+const irisSeverityId = severityMap[severity] || 1;
 
 const inferAssetTypeId = (h) => {
   const s = String(h || '').toLowerCase().split('.')[0];
@@ -673,14 +791,15 @@ const inferAssetTypeId = (h) => {
   return 3;                                                   // Linux - Server
 };
 
-const risonQuote = (s) => encodeURIComponent(String(s).replace(/'/g, "!'"));
+const encodeParens = (u) => String(u || '').replace(/\(/g, '%28').replace(/\)/g, '%29');
+const risonQuote = (s) => encodeParens(encodeURIComponent(String(s).replace(/'/g, "!'")));
 
-const kibanaUrl = String(
+const kibanaUrl = encodeParens(String(
   body.kibana_url ||
   body.kibana_alert_url ||
   (body.raw_alert && body.raw_alert['kibana.alert.url']) ||
   `https://elastic.frenzel.lol/app/security/alerts?flyout=(preview:!(),right:(id:document-details-right,params:(id:'${alertId}',indexName:${alertIndex},scopeId:alerts-page)))`
-);
+));
 
 let timeRison = 'from:now-15m,to:now';
 const parsedTs = Date.parse(detectedAt);
@@ -691,13 +810,13 @@ if (!Number.isNaN(parsedTs)) {
 }
 
 const hostKql = `host.name:"${hostName}"`;
-const kibanaHostDiscoverUrl = `https://elastic.frenzel.lol/app/discover#/?_g=(time:(${timeRison}))&_a=(query:(language:kuery,query:'${risonQuote(hostKql)}'))`;
+const kibanaHostDiscoverUrl = encodeParens(`https://elastic.frenzel.lol/app/discover#/?_g=(time:(${timeRison}))&_a=(query:(language:kuery,query:'${risonQuote(hostKql)}'))`);
 
 const escapedRule = ruleName.replace(/"/g, '\\"');
 const ruleMitreKql = mitreTechniques.length
   ? `kibana.alert.rule.name:"${escapedRule}" or (${mitreTechniques.slice(0, 5).map(t => `kibana.alert.rule.threat.technique.id:"${t}"`).join(' or ')})`
   : `kibana.alert.rule.name:"${escapedRule}"`;
-const kibanaRuleMitreUrl = `https://elastic.frenzel.lol/app/discover#/?_g=(time:(from:now-24h,to:now))&_a=(query:(language:kuery,query:'${risonQuote(ruleMitreKql)}'))`;
+const kibanaRuleMitreUrl = encodeParens(`https://elastic.frenzel.lol/app/discover#/?_g=(time:(from:now-24h,to:now))&_a=(query:(language:kuery,query:'${risonQuote(ruleMitreKql)}'))`);
 
 const pivotIp = isValidIp(srcIp) ? srcIp : (isValidIp(dstIp) ? dstIp : '');
 const arkimePcapUrl = pivotIp
@@ -718,11 +837,11 @@ const pivots = {
 
 const pivotsMarkdown = [
   '### Investigation Pivot Links',
-  `- **Kibana Security Alert:** [Open Detection in Elastic](${kibanaUrl})`,
-  `- **Kibana Discover — Host Timeline (±15m):** [\`host.name:"${hostName}"\`](${kibanaHostDiscoverUrl})`,
-  `- **Kibana Discover — Rule / MITRE Search:** [Search Related Detections](${kibanaRuleMitreUrl})`,
-  `- **Arkime Full PCAP Session Pivot:** [Inspect PCAP (\`${pivotIp || 'all sessions'}\`)](${arkimePcapUrl})`,
-  `- **GRR Live DFIR Endpoint:** [Open GRR Rapid Response (\`${hostName}\`)](${grrEndpointUrl})`,
+  `- **Kibana Security Alert:** <a href="${kibanaUrl}" target="_blank">Open Detection in Elastic</a>`,
+  `- **Kibana Discover — Host Timeline (±15m):** <a href="${kibanaHostDiscoverUrl}" target="_blank"><code>host.name:"${hostName}"</code></a>`,
+  `- **Kibana Discover — Rule / MITRE Search:** <a href="${kibanaRuleMitreUrl}" target="_blank">Search Related Detections</a>`,
+  `- **Arkime Full PCAP Session Pivot:** <a href="${arkimePcapUrl}" target="_blank">Inspect PCAP (<code>${pivotIp || 'all sessions'}</code>)</a>`,
+  `- **GRR Live DFIR Endpoint:** <a href="${grrEndpointUrl}" target="_blank">Open GRR Rapid Response (<code>${hostName}</code>)</a>`,
 ].join('\n');
 
 const descParts = [
@@ -773,8 +892,9 @@ if (hostName && hostName !== 'unknown-host') {
     asset_type_id: inferAssetTypeId(hostName),
     asset_tags: 'elastic-security,host',
   };
-  if (isValidIp(srcIp)) asset.asset_ip = srcIp;
+  if (isValidIp(hostIp)) asset.asset_ip = hostIp;
   else if (isValidIp(dstIp)) asset.asset_ip = dstIp;
+  else if (isValidIp(srcIp)) asset.asset_ip = srcIp;
   alertAssets.push(asset);
 }
 
@@ -939,7 +1059,10 @@ const dstIp = String(body.dest_ip || '').trim();
 const mitreTechniques = Array.isArray(body.mitre_techniques)
   ? body.mitre_techniques
   : String(body.mitre_techniques || '').split(',').map(s => s.trim()).filter(Boolean);
-const kibanaUrl = String(body.kibana_url || (alertRec && alertRec.alert_source_link) || '').trim();
+const mitreTactics = Array.isArray(body.mitre_tactics)
+  ? body.mitre_tactics
+  : String(body.mitre_tactics || '').split(',').map(s => s.trim()).filter(Boolean);
+const kibanaUrl = String(body.kibana_url || (alertRec && alertRec.alert_source_link) || '').trim().replace(/\(/g, '%28').replace(/\)/g, '%29');
 const message = String(body.message || (alertRec && alertRec.alert_description) || '').slice(0, 3000);
 const detectedAt = String(body.detected_at || (alertRec && alertRec.alert_source_event_time) || new Date().toISOString());
 const existingNote = String((alertRec && alertRec.alert_note) || '');
@@ -953,8 +1076,8 @@ const assetUuids = Array.isArray(body.asset_uuids) && body.asset_uuids.length
 
 const pivotsMarkdown = String(body.pivots_markdown || [
   '### Investigation Pivot Links',
-  kibanaUrl ? `- **Kibana Security Alert:** [Open Detection in Elastic](${kibanaUrl})` : '',
-  `- **GRR Live DFIR Endpoint:** [Open GRR Rapid Response (\`${hostName}\`)](https://grr.frenzel.lol/v2/clients?q=${encodeURIComponent(hostName)})`,
+  kibanaUrl ? `- **Kibana Security Alert:** <a href="${kibanaUrl}" target="_blank">Open Detection in Elastic</a>` : '',
+  `- **GRR Live DFIR Endpoint:** <a href="https://grr.frenzel.lol/v2/clients?q=${encodeURIComponent(hostName)}" target="_blank">Open GRR Rapid Response (<code>${hostName}</code>)</a>`,
 ].filter(Boolean).join('\n'));
 
 const agentPrompt = [
@@ -987,6 +1110,7 @@ return [{
     source_ip: srcIp,
     dest_ip: dstIp,
     mitre_techniques: mitreTechniques,
+    mitre_tactics: mitreTactics,
     kibana_url: kibanaUrl,
     pivots_markdown: pivotsMarkdown,
     existing_note: existingNote,
@@ -1194,8 +1318,35 @@ const aiReportMd = [
 const appendedAlertNote = [ctx.existing_note, aiReportMd].filter(Boolean).join('\n\n---\n\n').slice(0, 10000);
 const isHighOrCrit = ctx.severity === 'high' || ctx.severity === 'critical';
 
+const inferCaseClassificationId = (tactics, techniques, ruleName, hostName, mitreText) => {
+  const tList = (Array.isArray(tactics) ? tactics : []).map(s => String(s).toLowerCase());
+  const techList = (Array.isArray(techniques) ? techniques : []).map(s => String(s).toUpperCase());
+  const blob = `${tList.join(' ')} ${techList.join(' ').toLowerCase()} ${String(ruleName || '').toLowerCase()} ${String(hostName || '').toLowerCase()} ${String(mitreText || '').toLowerCase()}`;
+  if (techList.some(t => t.startsWith('T1486')) || blob.includes('ransomware')) return 6;
+  if (techList.some(t => t.startsWith('T1566')) || blob.includes('phish')) return 30;
+  if (techList.some(t => t.startsWith('T1558') || t.startsWith('T1003.006')) || blob.includes('kerberoast') || blob.includes('dcsync') || blob.includes('win-dc')) return 20;
+  if (
+    techList.some(t => ['T1021', 'T1003', 'T1548', 'T1078', 'T1550'].some(p => t.startsWith(p))) ||
+    tList.some(t => ['lateral movement', 'credential access', 'privilege escalation'].includes(t)) ||
+    ['winrm', 'lsass', 'mimikatz', 'credential', 'lateral movement', 'sudo'].some(k => blob.includes(k))
+  ) return 17;
+  if (techList.some(t => t.startsWith('T1110')) || blob.includes('brute') || blob.includes('login')) return 15;
+  if (techList.some(t => t.startsWith('T1014')) || blob.includes('rootkit') || blob.includes('ebpf')) return 10;
+  if (
+    techList.some(t => ['T1059', 'T1071', 'T1105', 'T1204'].some(p => t.startsWith(p))) ||
+    tList.some(t => ['command and control', 'execution'].includes(t)) ||
+    ['malware', 'yara', 'trojan', 'beacon', 'reverse shell'].some(k => blob.includes(k))
+  ) return 7;
+  if (techList.some(t => t.startsWith('T1046') || t.startsWith('T1595')) || tList.some(t => ['reconnaissance', 'discovery'].includes(t))) return 11;
+  if (techList.some(t => t.startsWith('T1041') || t.startsWith('T1048')) || tList.some(t => ['exfiltration', 'collection'].includes(t))) return 26;
+  if (techList.some(t => t.startsWith('T1190')) || tList.includes('initial access') || blob.includes('exploit')) return 14;
+  return 16; // intrusion-attempts:new-attack-signature
+};
+
 let outcome = 'needs_review';
 let caseId = null;
+let classificationId = null;
+let createdTasks = [];
 let elasticAckResp = null;
 let grrTriggerResp = null;
 
@@ -1231,8 +1382,10 @@ else if (verdict === 'true_positive' || isHighOrCrit) {
     ...(Array.isArray(ctx.mitre_techniques) ? ctx.mitre_techniques : []),
   ])).join(',');
 
+  const cleanCaseTitle = `[${ctx.severity.toUpperCase()}] ${ctx.rule_name} (${ctx.host_name})`.replace(/\s+/g, ' ').trim().slice(0, 220);
+
   const escResp = await irisReq('POST', `alerts/escalate/${ctx.iris_alert_id}`, {
-    case_title: `[${ctx.severity.toUpperCase()}] ${ctx.rule_name} (${ctx.host_name})`.slice(0, 220),
+    case_title: cleanCaseTitle,
     case_tags: caseTags || 'elastic-security,t1-ai-triaged',
     iocs_import_list: Array.isArray(ctx.ioc_uuids) ? ctx.ioc_uuids : [],
     assets_import_list: Array.isArray(ctx.asset_uuids) ? ctx.asset_uuids : [],
@@ -1242,13 +1395,55 @@ else if (verdict === 'true_positive' || isHighOrCrit) {
   });
   caseId = escResp && escResp.data ? escResp.data.case_id : null;
 
+  // Set alert resolution status to True Positive With Impact (2) & preserve AI triage note on the alert
+  try {
+    await irisReq('POST', `alerts/update/${ctx.iris_alert_id}`, {
+      alert_resolution_status_id: 2, // True Positive With Impact
+      alert_note: appendedAlertNote,
+    });
+  } catch (_) {}
+
   if (caseId) {
+    classificationId = inferCaseClassificationId(
+      ctx.mitre_tactics,
+      ctx.mitre_techniques,
+      ctx.rule_name,
+      ctx.host_name,
+      mitreAnalysis
+    );
+    // Clean any double space in case_name, set status_id=2 (True Positive), and assign MITRE classification
+    try {
+      await irisReq('POST', `manage/cases/update/${caseId}`, {
+        case_name: cleanCaseTitle,
+        status_id: 2,
+        classification_id: classificationId,
+      });
+    } catch (_) {
+      try {
+        await irisReq('POST', `case/update-status?cid=${caseId}`, { status_id: 2 });
+      } catch (_) {}
+    }
+
     await addIrisCaseNote(
       caseId,
       `Tier-1 AI Triage & Elastic Pivots (${verdict.toUpperCase()} ${confidence}%)`,
       aiReportMd,
       'SOC AI Triage'
     );
+
+    // Automatically create IRIS Case Tasks from AI next_investigation_steps
+    for (const step of nextSteps.slice(0, 6)) {
+      try {
+        const tResp = await irisReq('POST', `case/tasks/add?cid=${caseId}`, {
+          task_title: String(step).replace(/\s+/g, ' ').trim().slice(0, 240),
+          task_description: String(step),
+          task_status_id: 1, // To do
+          task_tags: 't1-ai-triage',
+          task_assignees_id: [1],
+        });
+        if (tResp && tResp.data && tResp.data.id) createdTasks.push(tResp.data.id);
+      } catch (_) {}
+    }
   }
 
   // Trigger GRR live triage automatically when recommended OR high/critical
@@ -1286,6 +1481,8 @@ return [{
     ok: true,
     iris_alert_id: ctx.iris_alert_id,
     case_id: caseId,
+    classification_id: classificationId,
+    created_tasks: createdTasks,
     outcome,
     verdict,
     confidence,
@@ -1463,7 +1660,39 @@ def build_wf_adaptive_response_router(
         helpers
         + "\n\n"
         + r"""
-const body = $input.first().json.body || $input.first().json || {};
+const reqItem = $input.first().json || {};
+const body = reqItem.body || reqItem || {};
+const queryParams = reqItem.query || {};
+const reqHeaders = reqItem.headers || {};
+const getHeader = (name) => {
+  const target = String(name || '').toLowerCase();
+  for (const [k, v] of Object.entries(reqHeaders)) {
+    if (String(k).toLowerCase() === target) return String(v || '').trim();
+  }
+  return '';
+};
+const parsePositiveInt = (val) => {
+  if (val === null || val === undefined) return null;
+  const s = String(val).trim();
+  if (!/^\d+$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+const firstAssetName = (val) => {
+  if (!val) return '';
+  if (Array.isArray(val)) {
+    for (const item of val) {
+      const found = firstAssetName(item);
+      if (found) return found;
+    }
+    return '';
+  }
+  if (typeof val === 'object') {
+    return String(val.asset_name || val.name || '').trim();
+  }
+  return String(val).trim();
+};
+
 const nowIso = new Date().toISOString();
 const GRR_PUBLIC = 'https://grr.frenzel.lol';
 const TIER0_PROTECTED = new Set(['win-dc01', 'daybreak', 'eclipse']);
@@ -1484,6 +1713,7 @@ const extractTags = (val) => {
   if (!val) return [];
   if (Array.isArray(val)) {
     return val
+      .flat(3)
       .map(t => (typeof t === 'object' && t !== null ? (t.tag_title || t.name || '') : String(t)))
       .map(s => s.trim().toLowerCase())
       .filter(Boolean);
@@ -1494,13 +1724,35 @@ const extractTags = (val) => {
 // Detect direct SOAR JSON vs DFIR-IRIS IrisWebHooks payload
 const alertObj = body.alert_data || body.alert || (body.data && body.data.alert_id ? body.data : null) || (body.alert_id && body.alert_title ? body : null);
 const caseObj = body.case_data || body.case || (body.data && body.data.case_id ? body.data : null) || (body.case_id && (body.case_name || body.name) ? body : null);
+const assetObj = body.asset_data || body.asset || (body.data && body.data.asset_id ? body.data : null) || (body.asset_id && body.asset_name ? body : null);
 
-let action = String(body.action || body.action_type || '').trim().toLowerCase();
-let caseId = Number(body.case_id || (caseObj && caseObj.case_id) || 0) || null;
-let irisAlertId = Number(body.iris_alert_id || (alertObj && alertObj.alert_id) || (typeof body.alert_id === 'number' ? body.alert_id : 0) || 0) || null;
-let elasticAlertId = String(body.alert_uuid || body.alert_source_ref || (alertObj && alertObj.alert_source_ref) || (typeof body.alert_id === 'string' && !/^\d+$/.test(body.alert_id) ? body.alert_id : '') || '').trim();
-let hostName = String(body.host_name || body.target_host || '').trim();
-const reason = String(body.reason || body.trigger || body.event_type || 'Triggered via SOC Adaptive Response Router').trim();
+let action = String(
+  queryParams.action ||
+  getHeader('x-iris-action') ||
+  body.action ||
+  body.action_type ||
+  ''
+).trim().toLowerCase();
+
+let caseId = parsePositiveInt(body.case_id) || parsePositiveInt(caseObj && caseObj.case_id) || parsePositiveInt(assetObj && assetObj.case_id) || null;
+let irisAlertId = parsePositiveInt(body.iris_alert_id) || parsePositiveInt(alertObj && alertObj.alert_id) || parsePositiveInt(body.alert_id) || null;
+let elasticAlertId = String(
+  body.alert_uuid ||
+  body.alert_source_ref ||
+  (alertObj && alertObj.alert_source_ref) ||
+  (typeof body.alert_id === 'string' && !/^\d+$/.test(body.alert_id.trim()) ? body.alert_id : '') ||
+  ''
+).trim();
+let hostName = String(
+  body.host_name ||
+  body.target_host ||
+  body.asset_name ||
+  (assetObj && assetObj.asset_name) ||
+  firstAssetName(body.alert_assets) ||
+  firstAssetName(alertObj && alertObj.assets) ||
+  ''
+).trim();
+const reason = String(body.reason || body.trigger || body.event_type || body.object_url || 'Triggered via SOC Adaptive Response Router').trim();
 
 const allTags = new Set([
   ...extractTags(body.tags),
@@ -1511,51 +1763,50 @@ const allTags = new Set([
   ...extractTags(caseObj && caseObj.tags),
 ]);
 
+const alertStatusId = parsePositiveInt(
+  body.alert_status_id ||
+  (alertObj && alertObj.alert_status_id) ||
+  (alertObj && alertObj.status && alertObj.status.status_id)
+) || 0;
+const alertStatusName = String(
+  body.status_name ||
+  (alertObj && alertObj.status && alertObj.status.status_name) ||
+  ''
+).trim().toLowerCase();
+const alertResolutionId = parsePositiveInt(
+  body.alert_resolution_status_id ||
+  (alertObj && alertObj.alert_resolution_status_id)
+) || 0;
+
 // Resolve action from IrisWebHooks events when no explicit `action` is provided
 if (!action) {
   if (allTags.has('contain-host') || allTags.has('contain_host')) {
     action = 'contain_host';
   } else if (allTags.has('grr-triage') || allTags.has('grr_triage')) {
     action = 'grr_triage';
-  } else {
-    const statusId = Number(
-      body.alert_status_id ||
-      (alertObj && alertObj.alert_status_id) ||
-      (alertObj && alertObj.status && alertObj.status.status_id) ||
-      0
-    );
-    const statusName = String(
-      (alertObj && alertObj.status && alertObj.status.status_name) ||
-      body.status_name ||
-      ''
-    ).trim().toLowerCase();
-    if (statusId === 6 || statusName === 'closed') {
-      action = 'elastic_close';
-    }
+  } else if (alertStatusId === 6 || alertStatusName === 'closed') {
+    action = 'elastic_close';
   }
 }
 
 // Resolve missing host_name from IRIS alert/case assets when needed
 if (!hostName) {
-  if (alertObj && Array.isArray(alertObj.assets) && alertObj.assets[0] && alertObj.assets[0].asset_name) {
-    hostName = String(alertObj.assets[0].asset_name).trim();
-  } else if (caseId) {
+  if (caseId) {
     try {
       const assetsResp = await irisReq('GET', `case/assets/list?cid=${caseId}`);
       const assets = (assetsResp && assetsResp.data && Array.isArray(assetsResp.data.assets))
         ? assetsResp.data.assets
         : (Array.isArray(assetsResp && assetsResp.data) ? assetsResp.data : []);
-      if (assets[0] && assets[0].asset_name) hostName = String(assets[0].asset_name).trim();
+      hostName = firstAssetName(assets);
     } catch (_) {}
-  } else if (irisAlertId) {
+  }
+  if (!hostName && irisAlertId) {
     try {
       const aResp = await irisReq('GET', `alerts/${irisAlertId}`);
       const aData = aResp && aResp.data ? aResp.data : null;
       if (aData) {
         if (!elasticAlertId && aData.alert_source_ref) elasticAlertId = String(aData.alert_source_ref).trim();
-        if (Array.isArray(aData.assets) && aData.assets[0] && aData.assets[0].asset_name) {
-          hostName = String(aData.assets[0].asset_name).trim();
-        }
+        hostName = firstAssetName(aData.assets);
       }
     } catch (_) {}
   }
@@ -1642,7 +1893,7 @@ try {
     if (!hostName) throw new Error('host_name is required for grr_triage');
     const grr = await launchGrrFlows(hostName, ['ListProcesses', 'Netstat']);
     const flowLines = grr.flows.map(
-      f => `- **${f.flow_name}** (\`${f.flow_id}\`, state=\`${f.state}\`): [Inspect in GRR UI](${f.ui_url})`
+      f => `- **${f.flow_name}** (\`${f.flow_id}\`, state=\`${f.state}\`): <a href="${f.ui_url}" target="_blank">Inspect in GRR UI</a>`
     );
     const reportMd = [
       `## Adaptive Response Report — GRR Live DFIR Triage`,
@@ -1664,9 +1915,7 @@ try {
         `grr-triage,${shortHost}`
       );
     } else if (irisAlertId) {
-      await irisReq('POST', `alerts/update/${irisAlertId}`, {
-        alert_note: reportMd,
-      });
+      await appendIrisAlertNote(irisAlertId, reportMd);
     }
 
     result = {
@@ -1681,16 +1930,36 @@ try {
     };
   }
 
-  // ---- 2. Sync Alert Closure / Ack Back to Kibana Elastic ----
-  else if (action === 'elastic_close' || action === 'elastic_ack') {
-    if (!elasticAlertId && irisAlertId) {
+  // ---- 2. Sync Alert Status / Closure / Ack Back to Kibana Elastic ----
+  else if (action === 'elastic_close' || action === 'elastic_ack' || action === 'alert_status_sync') {
+    let resolvedStatusId = alertStatusId;
+    let resolvedStatusName = alertStatusName;
+    let resolvedResolutionId = alertResolutionId;
+    if ((!elasticAlertId || (!resolvedStatusId && !resolvedStatusName)) && irisAlertId) {
       const aResp = await irisReq('GET', `alerts/${irisAlertId}`);
-      elasticAlertId = String((aResp && aResp.data && aResp.data.alert_source_ref) || '').trim();
+      const aData = (aResp && aResp.data) ? aResp.data : {};
+      if (!elasticAlertId && aData.alert_source_ref) elasticAlertId = String(aData.alert_source_ref).trim();
+      if (!resolvedStatusId && aData.alert_status_id) resolvedStatusId = Number(aData.alert_status_id);
+      if (!resolvedStatusName && aData.status && aData.status.status_name) {
+        resolvedStatusName = String(aData.status.status_name).trim().toLowerCase();
+      }
+      if (!resolvedResolutionId && aData.alert_resolution_status_id) {
+        resolvedResolutionId = Number(aData.alert_resolution_status_id);
+      }
     }
     if (!elasticAlertId) {
       throw new Error('alert_source_ref / alert_id is required to sync status to Kibana Elastic');
     }
-    const targetStatus = action === 'elastic_close' ? 'closed' : 'acknowledged';
+    let targetStatus = 'acknowledged';
+    if (action === 'elastic_close') {
+      targetStatus = 'closed';
+    } else if (resolvedStatusId === 6 || resolvedStatusName === 'closed' || (action === 'alert_status_sync' && resolvedResolutionId === 1 && !resolvedStatusId)) {
+      targetStatus = 'closed';
+    } else if (resolvedStatusId === 2 || resolvedStatusName === 'new') {
+      targetStatus = 'open';
+    } else {
+      targetStatus = 'acknowledged';
+    }
     const ackResp = await this.helpers.httpRequest({
       method: 'POST',
       url: 'http://127.0.0.1:5678/webhook/soc-elastic-ack',
@@ -1703,6 +1972,8 @@ try {
       action,
       iris_alert_id: irisAlertId,
       elastic_alert_id: elasticAlertId,
+      iris_status_id: resolvedStatusId || null,
+      iris_status_name: resolvedStatusName || null,
       status: targetStatus,
       kibana: ackResp,
       message: `Synced Elastic alert ${elasticAlertId} -> ${targetStatus}`,
@@ -1732,7 +2003,7 @@ try {
           `containment-blocked,tier0,${shortHost}`
         );
       } else if (irisAlertId) {
-        await irisReq('POST', `alerts/update/${irisAlertId}`, { alert_note: warnMd });
+        await appendIrisAlertNote(irisAlertId, warnMd);
       }
 
       result = {
@@ -1754,7 +2025,7 @@ try {
       }
 
       const flowLink = snapshot && Array.isArray(snapshot.flows) && snapshot.flows[0]
-        ? `[${snapshot.flows[0].flow_id}](${snapshot.flows[0].ui_url})`
+        ? `<a href="${snapshot.flows[0].ui_url}" target="_blank">${snapshot.flows[0].flow_id}</a>`
         : 'n/a';
 
       const containMd = [
@@ -1776,7 +2047,7 @@ try {
           `contain-host,${shortHost}`
         );
       } else if (irisAlertId) {
-        await irisReq('POST', `alerts/update/${irisAlertId}`, { alert_note: containMd });
+        await appendIrisAlertNote(irisAlertId, containMd);
       }
 
       result = {
