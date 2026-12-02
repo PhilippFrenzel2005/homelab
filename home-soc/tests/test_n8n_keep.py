@@ -414,3 +414,16 @@ def test_cli_dry_run_exits_cleanly(tmp_path: Path, capsys) -> None:
     assert "n8n-ai-investigate-incident" in out
     assert "soc-ai-triage" not in out
     assert "n8n-ai-triage-enrich" not in out
+
+
+def test_homelab_topology_spec_covers_range_and_soc_core() -> None:
+    mod = _load_module("wire_n8n_keep", WIRE_SCRIPT)
+    topo = mod.build_homelab_topology_spec()
+    service_names = {s["service"] for s in topo["services"]}
+    assert service_names == {"purple-01", "win-ws01", "win-dc01", "lin-srv01", "eclipse", "daybreak"}
+    assert len(topo["dependencies"]) >= 8
+    for dep in topo["dependencies"]:
+        assert dep["source"] in service_names
+        assert dep["target"] in service_names
+    app_names = {a["name"] for a in topo["applications"]}
+    assert app_names == {"Cyber Range (corp.soc.lab)", "SOC Core Infrastructure"}

@@ -706,6 +706,113 @@ class KeepClient:
         print(f"[keep] Created workflow '{name}' (id={res.get('workflow_id')}, rev={res.get('revision')})")
         return res
 
+    def ensure_topology(self, spec: dict[str, Any]) -> dict[str, int]:
+        """Idempotently seed Keep Topology nodes, directed protocol edges, and application groups."""
+        existing_raw = self.request("GET", "/topology")
+        existing_services = existing_raw if isinstance(existing_raw, list) else []
+        by_service: dict[str, dict[str, Any]] = {
+            str(s.get("service") or "").strip().lower(): s
+            for s in existing_services
+            if isinstance(s, dict) and s.get("service")
+        }
+
+        svc_ids: dict[str, int] = {}
+        nodes_upserted = 0
+        for svc in spec.get("services") or []:
+            key = str(svc["service"]).strip().lower()
+            cur = by_service.get(key)
+            if cur and cur.get("id") is not None:
+                sid = int(cur["id"])
+                update_body = {**svc, "id": sid}
+                self.request("PUT", "/topology/service", update_body)
+                svc_ids[key] = sid
+            else:
+                created = self.request("POST", "/topology/service", svc)
+                if isinstance(created, dict) and created.get("id") is not None:
+                    svc_ids[key] = int(created["id"])
+            nodes_upserted += 1
+
+        # Refresh so we have exact service IDs and existing edges
+        refreshed = self.request("GET", "/topology")
+        refreshed_list = refreshed if isinstance(refreshed, list) else []
+        by_service = {
+            str(s.get("service") or "").strip().lower(): s
+            for s in refreshed_list
+            if isinstance(s, dict) and s.get("service")
+        }
+        for key, node in by_service.items():
+            if node.get("id") is not None:
+                svc_ids[key] = int(node["id"])
+
+        edges_created = 0
+        for dep in spec.get("dependencies") or []:
+            src_key = str(dep["source"]).strip().lower()
+            dst_key = str(dep["target"]).strip().lower()
+            proto = str(dep.get("protocol") or "network").strip()
+            src_id = svc_ids.get(src_key)
+            dst_id = svc_ids.get(dst_key)
+            if src_id is None or dst_id is None:
+                continue
+            src_deps = (by_service.get(src_key) or {}).get("dependencies") or []
+            already = any(
+                (
+                    str(d.get("serviceId") or d.get("depends_on_service_id") or "") == str(dst_id)
+                    or str(d.get("serviceName") or "").strip().lower() == dst_key
+                )
+                and str(d.get("protocol") or "").strip().lower() == proto.lower()
+                for d in src_deps
+                if isinstance(d, dict)
+            )
+            if not already:
+                self.request(
+                    "POST",
+                    "/topology/dependency",
+                    {
+                        "service_id": src_id,
+                        "depends_on_service_id": dst_id,
+                        "protocol": proto,
+                    },
+                )
+                edges_created += 1
+
+        apps_raw = self.request("GET", "/topology/applications")
+        existing_apps = apps_raw if isinstance(apps_raw, list) else []
+        apps_by_name = {
+            str(a.get("name") or "").strip().lower(): a
+            for a in existing_apps
+            if isinstance(a, dict) and a.get("name")
+        }
+        apps_upserted = 0
+        for app in spec.get("applications") or []:
+            app_name = str(app["name"]).strip()
+            member_ids = [
+                {"id": svc_ids[str(m).strip().lower()]}
+                for m in (app.get("services") or [])
+                if str(m).strip().lower() in svc_ids
+            ]
+            payload = {
+                "name": app_name,
+                "description": str(app.get("description") or ""),
+                "repository": str(app.get("repository") or ""),
+                "services": member_ids,
+            }
+            cur_app = apps_by_name.get(app_name.lower())
+            if cur_app and cur_app.get("id"):
+                self.request("PUT", f"/topology/applications/{cur_app['id']}", payload)
+            else:
+                self.request("POST", "/topology/applications", payload)
+            apps_upserted += 1
+
+        print(
+            f"[keep] Synced topology: {nodes_upserted} hosts, "
+            f"{edges_created} new edges, {apps_upserted} applications"
+        )
+        return {
+            "services": nodes_upserted,
+            "edges_created": edges_created,
+            "applications": apps_upserted,
+        }
+
 
 # ---------------------------------------------------------------------------
 # Shared Node & JS Helpers
@@ -2060,7 +2167,7 @@ return [{ json: item }];
         "You are Philipp's autonomous SOC Tier-2 AI Incident Investigator for Keep (https://keep.frenzel.lol).\n"
         "You have live MCP tool access to 5 SOC telemetry & case tools:\n"
         "1) Keep Alerts & Incidents (/keep/mcp): keep_get_incident, keep_list_alerts, keep_add_incident_report, "
-        "keep_update_incident.\n"
+        "keep_get_topology, keep_add_topology_link.\n"
         "2) Elastic SIEM (/elastic/mcp): query logs-* ECS telemetry, process execution, authentication, Suricata, "
         "and Elastic Security alerts.\n"
         "3) Arkime PCAP (/arkime/mcp): search full packet capture sessions & flows by source/dest IP or port.\n"
@@ -2076,22 +2183,24 @@ return [{ json: item }];
         "   - Query Arkime PCAP for network flows involving the source/dest IPs (if any valid IPs are present).\n"
         "   - Query BloodHound AD if a Windows host or AD user is involved to assess Tier-0 blast radius.\n"
         "   - Query Homelab SOC OCSF/verdicts if relevant.\n"
-        "3. MANDATORY FINAL STEP: Call `keep_add_incident_report(...)` on the exact `incident_id` with:\n"
+        "   - If you observe a new lateral-movement or network connection between two hosts in Arkime/Elastic, "
+        "call `keep_add_topology_link(source_service, target_service, protocol=...)` so the Keep Topology map reflects it.\n"
+        "3. MANDATORY FINAL STEP: Call `keep_add_incident_report(...)` on the exact `incident_id`.\n"
+        "   This posts a clean, formatted HTML report strictly as an Activity comment authored by 'AI Investigator' "
+        "(NEVER create custom AI enrichment fields on the Incident header).\n"
+        "   Pass:\n"
         "   - `verdict`: one of TRUE_POSITIVE, SUSPICIOUS, FALSE_POSITIVE, BENIGN_PURPLE_TEAM\n"
         "   - `confidence`: high, medium, or low\n"
-        "   - `executive_summary`: 2-3 crisp sentences summarizing what happened, scope, and verdict (this appears "
-        "immediately at the top of the Keep Incident Overview tab!).\n"
-        "   - `recommended_action`: concise next step (respecting Tier-0 guardrail).\n"
-        "   - `blast_radius`, `mitre_techniques`, `affected_hosts` populated cleanly.\n"
-        "   - `report_markdown`: a complete, well-formatted Markdown report containing:\n"
-        "       ## AI Incident Investigation Report\n"
-        "       ### Verdict & Executive Summary\n"
-        "       ### Linked Alerts & Entities\n"
+        "   - `report_markdown`: a well-structured Markdown report (automatically rendered as rich HTML in Activity) with:\n"
+        "       ## AI Investigation Report\n"
+        "       ### Executive Summary\n"
+        "       ### Linked Alerts & Entities (use a compact Markdown table)\n"
         "       ### Evidence Findings (Elastic / Arkime / BloodHound / OCSF)\n"
         "       ### Blast Radius & Tier-0 Risk\n"
-        "       ### Investigation Drilldowns (include clickable Kibana, Arkime, and GRR URLs from the alerts)\n"
+        "       ### Investigation Drilldowns (clickable Kibana, Arkime, and GRR links from the alerts)\n"
         "       ### Recommended Next Steps\n\n"
         "HARD GUARDRAILS:\n"
+        "- NEVER add custom AI enrichment fields to the Incident header (comment under Activity ONLY).\n"
         "- NEVER execute containment actions inside this workflow (only recommend them).\n"
         "- NEVER recommend auto-containment for Tier-0 hosts (win-dc01, daybreak, eclipse); require manual out-of-band admin review.\n"
         "- NEVER execute GRR flows; include GRR only as a clickable drilldown link."
@@ -2372,6 +2481,101 @@ def build_all_keep_workflows(
 
 
 # ---------------------------------------------------------------------------
+# Homelab & Cyber Range Topology Spec for Keep (/topology)
+# ---------------------------------------------------------------------------
+
+
+def build_homelab_topology_spec() -> dict[str, Any]:
+    """Return Philipp's Homelab SOC & Cyber Range host topology for Keep's Topology map."""
+    return {
+        "services": [
+            {
+                "service": "purple-01",
+                "display_name": "purple-01 (Attack / BAS)",
+                "environment": "homelab-soc",
+                "ip_address": "10.66.66.50",
+                "team": "Cyber Range",
+                "category": "Purple Team",
+                "description": "Adversary emulation & PurpleForge / Caldera host in 10.66.66.0/24",
+                "tags": ["cyber-range", "purpleforge", "caldera"],
+            },
+            {
+                "service": "win-ws01",
+                "display_name": "win-ws01.corp.soc.lab",
+                "environment": "homelab-soc",
+                "ip_address": "10.66.66.11",
+                "team": "Cyber Range",
+                "category": "Windows Server",
+                "description": "Windows Server 2022 domain-joined workstation/member host (non-Tier-0)",
+                "tags": ["cyber-range", "windows", "sysmon", "elastic-agent", "grr"],
+            },
+            {
+                "service": "win-dc01",
+                "display_name": "win-dc01.corp.soc.lab (Tier-0 DC)",
+                "environment": "homelab-soc",
+                "ip_address": "10.66.66.10",
+                "team": "Tier-0 Protected",
+                "category": "Domain Controller",
+                "description": "Tier-0 Active Directory Domain Controller for corp.soc.lab — NEVER auto-contain",
+                "tags": ["tier-0", "active-directory", "protected", "sysmon", "elastic-agent"],
+            },
+            {
+                "service": "lin-srv01",
+                "display_name": "lin-srv01.corp.soc.lab",
+                "environment": "homelab-soc",
+                "ip_address": "10.66.66.20",
+                "team": "Cyber Range",
+                "category": "Linux Server",
+                "description": "Linux application server in Cyber Range (non-Tier-0)",
+                "tags": ["cyber-range", "linux", "auditd", "elastic-agent", "grr"],
+            },
+            {
+                "service": "eclipse",
+                "display_name": "eclipse.hmsrv (SIEM & Sensors)",
+                "environment": "homelab-soc",
+                "ip_address": "192.168.178.130",
+                "team": "Tier-0 SOC Core",
+                "category": "SIEM & Detection",
+                "description": "Elasticsearch, Kibana, Suricata IDS, Arkime PCAP, and Cyber Range KVM host",
+                "tags": ["tier-0", "elastic", "kibana", "suricata", "arkime", "kvm"],
+            },
+            {
+                "service": "daybreak",
+                "display_name": "daybreak.hmsrv (Keep, n8n & AI)",
+                "environment": "homelab-soc",
+                "ip_address": "192.168.178.129",
+                "team": "Tier-0 SOC Core",
+                "category": "SOAR & AI Plane",
+                "description": "Keep Alert/Incident Workbench, n8n SOAR, MCP Gateway, ClickHouse OCSF, BloodHound, GRR, OpenCTI",
+                "tags": ["tier-0", "keep", "n8n", "mcp", "clickhouse", "bloodhound", "grr"],
+            },
+        ],
+        "dependencies": [
+            {"source": "purple-01", "target": "win-ws01", "protocol": "WinRM / SMB"},
+            {"source": "purple-01", "target": "lin-srv01", "protocol": "SSH / HTTP"},
+            {"source": "win-ws01", "target": "win-dc01", "protocol": "AD / Kerberos / LDAP"},
+            {"source": "lin-srv01", "target": "win-dc01", "protocol": "DNS / LDAP"},
+            {"source": "win-ws01", "target": "eclipse", "protocol": "Elastic Agent / Sysmon"},
+            {"source": "win-dc01", "target": "eclipse", "protocol": "Elastic Agent / Sysmon"},
+            {"source": "lin-srv01", "target": "eclipse", "protocol": "Elastic Agent / Auditd"},
+            {"source": "eclipse", "target": "daybreak", "protocol": "Alerts / OCSF / PCAP"},
+        ],
+        "applications": [
+            {
+                "name": "Cyber Range (corp.soc.lab)",
+                "description": "Active Directory lab network (10.66.66.0/24) hosted on eclipse",
+                "services": ["purple-01", "win-ws01", "win-dc01", "lin-srv01"],
+            },
+            {
+                "name": "SOC Core Infrastructure",
+                "description": "Detection, SIEM, PCAP, SOAR, Keep, and AI MCP control plane",
+                "services": ["eclipse", "daybreak"],
+            },
+        ],
+    }
+
+
+# ---------------------------------------------------------------------------
 # CLI Entrypoint
 # ---------------------------------------------------------------------------
 
@@ -2446,7 +2650,7 @@ def main(argv: list[str] | None = None) -> int:
             alias_names=WORKFLOW_NAME_ALIASES.get(wf["name"], ()),
         )
 
-    # 2. Install Keep webhook provider, remove retired Keep workflows, and register 3 native Keep YAML workflows
+    # 2. Install Keep webhook provider, remove retired Keep workflows, register 5 Keep YAML workflows, and seed Topology
     keep_client = KeepClient(args.keep_url, api_key=keep_api_key)
     keep_client.delete_legacy_workflows(LEGACY_KEEP_WORKFLOW_NAMES)
     keep_client.ensure_webhook_provider(
@@ -2456,10 +2660,12 @@ def main(argv: list[str] | None = None) -> int:
     keep_specs = build_all_keep_workflows(provider_name=KEEP_WEBHOOK_PROVIDER_ID)
     for kwf in keep_specs:
         keep_client.upsert_workflow(kwf["name"], kwf["yaml"])
+    topo_summary = keep_client.ensure_topology(build_homelab_topology_spec())
 
     print(
         f"[n8n-keep] Wired & activated {len(n8n_specs)} n8n workflows + "
-        f"{len(keep_specs)} Keep YAML workflows cleanly (Keep={keep_internal_url})!"
+        f"{len(keep_specs)} Keep YAML workflows + "
+        f"{topo_summary['services']} Topology hosts cleanly (Keep={keep_internal_url})!"
     )
     return 0
 

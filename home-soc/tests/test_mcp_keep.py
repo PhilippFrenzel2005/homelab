@@ -6,7 +6,11 @@ import json
 from typing import Any
 
 import pytest
-from homelab_soc.mcp_keep import build_keep_mcp_server, is_tier0_protected
+from homelab_soc.mcp_keep import (
+    build_keep_mcp_server,
+    is_tier0_protected,
+    markdown_to_keep_html,
+)
 
 
 class FakeKeepClient:
@@ -72,9 +76,29 @@ class FakeKeepClient:
                 "enrichments": {},
             }
         }
-        self.incident_comments: list[tuple[str, str]] = []
+        self.incident_comments: list[tuple[str, str, str | None]] = []
+        self.topology_services: list[dict[str, Any]] = [
+            {
+                "id": 1,
+                "service": "win-ws01",
+                "display_name": "win-ws01.corp.soc.lab",
+                "ip_address": "10.66.66.11",
+                "environment": "homelab-soc",
+                "team": "Cyber Range",
+                "tags": ["windows"],
+                "dependencies": [],
+            }
+        ]
+        self.topology_edges: list[dict[str, Any]] = []
 
-    def request(self, method: str, path: str, body: Any = None) -> Any:
+    def request(
+        self,
+        method: str,
+        path: str,
+        body: Any = None,
+        *,
+        as_user: str | None = None,
+    ) -> Any:
         self.calls.append((method, path, body))
         if method == "GET" and path == "/alerts":
             return list(self.alerts.values())
@@ -113,7 +137,7 @@ class FakeKeepClient:
             return {"attached": body}
         if method == "POST" and path.startswith("/incidents/") and path.endswith("/comment"):
             iid = path.split("/incidents/", 1)[1].split("/", 1)[0]
-            self.incident_comments.append((iid, body.get("comment", "")))
+            self.incident_comments.append((iid, body.get("comment", ""), as_user))
             return {"ok": True}
         if method == "POST" and path.startswith("/incidents/") and path.endswith("/enrich"):
             iid = path.split("/incidents/", 1)[1].split("/", 1)[0]
@@ -123,6 +147,16 @@ class FakeKeepClient:
             iid = path.split("/incidents/", 1)[1].split("/", 1)[0]
             self.incidents[iid]["status"] = body["status"]
             return {"ok": True}
+        if method == "GET" and path == "/topology":
+            return self.topology_services
+        if method == "POST" and path == "/topology/service":
+            new_id = len(self.topology_services) + 1
+            node = {"id": new_id, "dependencies": [], **body}
+            self.topology_services.append(node)
+            return node
+        if method == "POST" and path == "/topology/dependency":
+            self.topology_edges.append(body)
+            return {"id": len(self.topology_edges), **body}
         raise AssertionError(f"Unhandled mock request: {method} {path}")
 
 
@@ -167,6 +201,8 @@ async def test_keep_mcp_registers_all_tools_and_lists_filtered_alerts() -> None:
         "keep_update_incident",
         "keep_add_incident_report",
         "keep_update_incident_status",
+        "keep_get_topology",
+        "keep_add_topology_link",
     }.issubset(tool_names)
 
     listed = await _call(mcp, "keep_list_alerts", {"severity": "high"})
@@ -277,23 +313,56 @@ async def test_keep_mcp_incident_report_attach_and_status() -> None:
         "keep_add_incident_report",
         {
             "incident_id": "inc-1",
-            "report_markdown": "## Investigation Report\nConfirmed lateral movement via WinRM.",
-            "executive_summary": "Confirmed WinRM lateral movement from purple-01 to win-ws01.",
+            "report_markdown": (
+                "## Investigation Report\n"
+                "Confirmed lateral movement via WinRM.\n\n"
+                "| Host | Role |\n"
+                "| --- | --- |\n"
+                "| `win-ws01` | Target |\n\n"
+                "- [Kibana Alert](https://elastic.frenzel.lol/app/security/alerts)\n"
+                "![Graph](https://soc.frenzel.lol/chart.png)"
+            ),
             "verdict": "TRUE_POSITIVE",
-            "confidence": "94%",
-            "recommended_action": "contain_non_dc_host",
-            "blast_radius": "win-ws01 only (no Tier-0 path)",
-            "mitre_techniques": "T1021.006, T1059.001",
-            "affected_hosts": "win-ws01.corp.soc.lab",
+            "confidence": "high",
         },
     )
     assert rep["ok"] is True
+    assert rep["author"] == "AI Investigator"
+    assert rep["format"] == "html"
     assert len(client.incident_comments) == 1
-    assert "Confirmed lateral movement" in client.incident_comments[0][1]
-    assert client.incidents["inc-1"]["user_summary"].startswith("[TRUE_POSITIVE · 94%]")
-    assert client.incidents["inc-1"]["enrichments"]["ai_verdict"] == "TRUE_POSITIVE"
-    put_inc_calls = [body for method, path, body in client.calls if method == "PUT" and path.startswith("/incidents/")]
-    assert put_inc_calls and all("severity" not in (b or {}) for b in put_inc_calls)
+    iid, comment_html, comment_author = client.incident_comments[0]
+    assert iid == "inc-1"
+    assert comment_author == "AI Investigator"
+    assert "<p>" in comment_html
+    assert "<table>" in comment_html
+    assert '<a href="https://elastic.frenzel.lol/app/security/alerts">Kibana Alert</a>' in comment_html
+    assert '<img src="https://soc.frenzel.lol/chart.png" alt="Graph" />' in comment_html
+    assert "TRUE_POSITIVE" in comment_html
+    # Must NEVER add AI enrichment fields or overwrite Incident header summary
+    assert client.incidents["inc-1"]["enrichments"] == {}
+    assert client.incidents["inc-1"]["user_summary"] == "Initial summary"
+    assert not any(path.endswith("/enrich") for _, path, _ in client.calls)
+
+    # Topology tools
+    topo = await _call(mcp, "keep_get_topology", {})
+    assert topo["count"] == 1
+    link = await _call(
+        mcp,
+        "keep_add_topology_link",
+        {
+            "source_service": "purple-01.corp.soc.lab",
+            "target_service": "win-ws01.corp.soc.lab",
+            "protocol": "WinRM/5985",
+            "source_ip": "10.66.66.50",
+        },
+    )
+    assert link["ok"] is True
+    assert link["source"] == "purple-01"
+    assert link["target"] == "win-ws01"
+    assert len(client.topology_edges) == 1
+
+    # HTML passthrough preserves tags and guarantees <p>
+    assert "<p>" in markdown_to_keep_html("<table><tr><td>OK</td></tr></table>")
 
     st = await _call(
         mcp,

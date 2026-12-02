@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import html
 import json
 import os
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -16,10 +18,160 @@ from mcp.server.mcpserver import MCPServer
 DEFAULT_KEEP_URL = os.environ.get("KEEP_INTERNAL_URL", "http://soc-keep-backend:8080").rstrip("/")
 DEFAULT_KEEP_API_KEY = os.environ.get("KEEP_API_KEY", "keep-noauth")
 DEFAULT_KEEP_PUBLIC_URL = os.environ.get("KEEP_PUBLIC_URL", "https://keep.frenzel.lol").rstrip("/")
+DEFAULT_AI_AUTHOR = os.environ.get("KEEP_AI_AUTHOR", "AI Investigator")
+DEFAULT_KEEP_TENANT_ID = os.environ.get("KEEP_TENANT_ID", "keep")
 
 VALID_STATUSES = {"firing", "acknowledged", "resolved", "suppressed"}
 VALID_SEVERITIES = {"critical", "high", "warning", "info", "low"}
 TIER0_PROTECTED_PREFIXES = ("win-dc01", "daybreak", "eclipse")
+
+
+def _inline_md_to_html(text: str) -> str:
+    """Convert inline Markdown (code, images, links, bold, italic) to safe HTML."""
+    code_slots: list[str] = []
+
+    def _stash_code(m: re.Match[str]) -> str:
+        code_slots.append(f"<code>{html.escape(m.group(1))}</code>")
+        return f"\x00CODE{len(code_slots) - 1}\x00"
+
+    s = re.sub(r"`([^`\n]+)`", _stash_code, text)
+    s = html.escape(s)
+
+    # Images ![alt](https://...)
+    s = re.sub(
+        r"!\[([^\]]*)\]\((https?://[^\s)]+)\)",
+        r'<img src="\2" alt="\1" />',
+        s,
+    )
+    # Links [label](https://...)
+    s = re.sub(
+        r"\[([^\]]+)\]\((https?://[^\s)]+)\)",
+        r'<a href="\2">\1</a>',
+        s,
+    )
+    # Bold & italic
+    s = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", s)
+    s = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"<em>\1</em>", s)
+
+    for idx, snippet in enumerate(code_slots):
+        s = s.replace(f"\x00CODE{idx}\x00", snippet)
+    return s
+
+
+def markdown_to_keep_html(content: str) -> str:
+    """Convert Markdown (or already-HTML) report content to sanitized Keep Activity HTML.
+
+    Keep's IncidentActivityItem only enables HTML rendering when the comment contains `<p>`
+    (or `<span class="mention">`), so the returned HTML always contains at least one `<p>`.
+    """
+    raw = (content or "").strip()
+    if not raw:
+        return ""
+
+    # Preserve already-structured HTML while guaranteeing `<p>` triggers Keep's HTML renderer
+    if re.search(r"<(p|h[1-6]|table|ul|ol|div|details)\b", raw, flags=re.IGNORECASE):
+        return raw if re.search(r"<p\b", raw, flags=re.IGNORECASE) else f"<p></p>\n{raw}"
+
+    lines = raw.splitlines()
+    out: list[str] = []
+    i = 0
+    n = len(lines)
+
+    while i < n:
+        line = lines[i]
+        stripped = line.strip()
+
+        if not stripped:
+            i += 1
+            continue
+
+        # Fenced code block
+        if stripped.startswith("```"):
+            code_lines: list[str] = []
+            i += 1
+            while i < n and not lines[i].strip().startswith("```"):
+                code_lines.append(lines[i])
+                i += 1
+            if i < n:
+                i += 1
+            out.append(f"<pre><code>{html.escape(chr(10).join(code_lines))}</code></pre>")
+            continue
+
+        # Horizontal rule
+        if re.fullmatch(r"[-*_]{3,}", stripped):
+            out.append("<hr />")
+            i += 1
+            continue
+
+        # Headings
+        hm = re.match(r"^(#{1,4})\s+(.*)$", stripped)
+        if hm:
+            lvl = min(len(hm.group(1)) + 1, 4)
+            out.append(f"<h{lvl}>{_inline_md_to_html(hm.group(2).strip())}</h{lvl}>")
+            i += 1
+            continue
+
+        # Markdown table
+        if "|" in stripped and i + 1 < n and re.match(r"^\s*\|?[\s:|-]+\|[\s:|-]*$", lines[i + 1].strip()):
+            def _split_row(row: str) -> list[str]:
+                inner = row.strip().strip("|")
+                return [c.strip() for c in inner.split("|")]
+
+            headers = _split_row(stripped)
+            i += 2
+            body_rows: list[list[str]] = []
+            while i < n and "|" in lines[i].strip():
+                body_rows.append(_split_row(lines[i]))
+                i += 1
+            th_html = "".join(f"<th>{_inline_md_to_html(h)}</th>" for h in headers)
+            tr_html = "".join(
+                "<tr>" + "".join(f"<td>{_inline_md_to_html(c)}</td>" for c in r) + "</tr>"
+                for r in body_rows
+            )
+            out.append(f"<table><thead><tr>{th_html}</tr></thead><tbody>{tr_html}</tbody></table>")
+            continue
+
+        # Unordered list
+        if re.match(r"^[-*+]\s+", stripped):
+            items: list[str] = []
+            while i < n and re.match(r"^\s*[-*+]\s+", lines[i]):
+                item_txt = re.sub(r"^\s*[-*+]\s+", "", lines[i]).strip()
+                items.append(f"<li>{_inline_md_to_html(item_txt)}</li>")
+                i += 1
+            out.append(f"<ul>{''.join(items)}</ul>")
+            continue
+
+        # Ordered list
+        if re.match(r"^\d+\.\s+", stripped):
+            items = []
+            while i < n and re.match(r"^\s*\d+\.\s+", lines[i]):
+                item_txt = re.sub(r"^\s*\d+\.\s+", "", lines[i]).strip()
+                items.append(f"<li>{_inline_md_to_html(item_txt)}</li>")
+                i += 1
+            out.append(f"<ol>{''.join(items)}</ol>")
+            continue
+
+        # Paragraph
+        para_lines: list[str] = []
+        while i < n:
+            cur = lines[i].strip()
+            if (
+                not cur
+                or cur.startswith("```")
+                or re.match(r"^#{1,4}\s+", cur)
+                or re.match(r"^[-*+]\s+", cur)
+                or re.match(r"^\d+\.\s+", cur)
+                or re.fullmatch(r"[-*_]{3,}", cur)
+            ):
+                break
+            para_lines.append(cur)
+            i += 1
+        out.append(f"<p>{'<br />'.join(_inline_md_to_html(p) for p in para_lines)}</p>")
+
+    html_out = "\n".join(out)
+    if "<p>" not in html_out and "<p " not in html_out:
+        html_out = f"<p></p>\n{html_out}"
+    return html_out
 
 
 def is_tier0_protected(host: str | None) -> bool:
@@ -49,12 +201,21 @@ class KeepClient:
         method: str,
         path: str,
         body: dict[str, Any] | list[Any] | None = None,
+        *,
+        as_user: str | None = None,
     ) -> Any:
         url = f"{self.base_url}/{path.lstrip('/')}"
         headers = {
-            "X-API-KEY": self.api_key,
             "Accept": "application/json",
         }
+        if as_user and as_user.strip():
+            # Keep's NoAuthVerifier reads JSON Bearer token {"tenant_id": ..., "user_id": ...}
+            bearer_payload = json.dumps(
+                {"tenant_id": DEFAULT_KEEP_TENANT_ID, "user_id": as_user.strip()}
+            )
+            headers["Authorization"] = f"Bearer {bearer_payload}"
+        else:
+            headers["X-API-KEY"] = self.api_key
         data: bytes | None = None
         if body is not None:
             data = json.dumps(body).encode("utf-8")
@@ -573,22 +734,19 @@ def build_keep_mcp_server(client: KeepClient | None = None) -> MCPServer:
     def keep_add_incident_report(
         incident_id: str,
         report_markdown: str,
-        executive_summary: str | None = None,
         verdict: str | None = None,
         confidence: str | None = None,
-        recommended_action: str | None = None,
-        blast_radius: str | None = None,
-        mitre_techniques: str | None = None,
-        affected_hosts: str | None = None,
+        author: str = DEFAULT_AI_AUTHOR,
     ) -> str:
-        """Publish an AI Investigation Report onto a Keep Incident.
+        """Publish an AI Investigation Report as a rich HTML comment under the Incident's Activity tab.
 
-        Writes the full Markdown report into the Incident Activity/Comments timeline, updates the
-        Incident Overview summary (user_summary), and enriches structured AI verdict fields.
+        Posts strictly as the configured AI user (default: 'AI Investigator') and NEVER adds custom AI
+        enrichment fields to the Incident header. Supports Markdown or sanitized HTML (headings, tables,
+        clickable drilldown links, code blocks, collapsible <details>, and hosted <img src="https://...">).
         """
         iid = (incident_id or "").strip()
-        body_md = (report_markdown or "").strip()
-        if not iid or not body_md:
+        raw_body = (report_markdown or "").strip()
+        if not iid or not raw_body:
             return json.dumps({"error": "incident_id and report_markdown are required"})
         enc = urllib.parse.quote(iid, safe="")
         current = keep.request("GET", f"/incidents/{enc}")
@@ -599,64 +757,144 @@ def build_keep_mcp_server(client: KeepClient | None = None) -> MCPServer:
         if cur_status not in VALID_STATUSES:
             cur_status = "firing"
 
-        # 1. Post full Markdown report to Incident Activity/Comments
+        report_html = markdown_to_keep_html(raw_body)
+        if verdict and verdict.strip():
+            verdict_clean = html.escape(verdict.strip().upper())
+            conf_clean = f" ({html.escape(confidence.strip())} confidence)" if confidence and confidence.strip() else ""
+            ts_str = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
+            header_html = f"<p><strong>Verdict:</strong> <code>{verdict_clean}</code>{conf_clean} &middot; <em>{ts_str}</em></p>"
+            if verdict_clean not in report_html[:220]:
+                report_html = f"{header_html}\n{report_html}"
+
+        comment_author = (author or DEFAULT_AI_AUTHOR).strip() or DEFAULT_AI_AUTHOR
         comment_res = keep.request(
             "POST",
             f"/incidents/{enc}/comment",
-            {"status": cur_status, "comment": body_md},
-        )
-
-        # 2. Update Incident Overview summary (user_summary) so key findings appear immediately at top of page
-        summary_text = (executive_summary or "").strip()
-        if not summary_text:
-            first_lines = [ln.strip() for ln in body_md.splitlines() if ln.strip()][:5]
-            summary_text = " ".join(first_lines)[:800]
-        if verdict:
-            badge = f"[{verdict.strip().upper()}" + (f" · {confidence.strip()}" if confidence else "") + "] "
-            if not summary_text.startswith("["):
-                summary_text = badge + summary_text
-
-        cur_name = current.get("user_generated_name") or current.get("ai_generated_name") or "SOC Incident"
-        keep.request(
-            "PUT",
-            f"/incidents/{enc}",
-            {
-                "user_generated_name": cur_name,
-                "user_summary": summary_text[:4000],
-            },
-        )
-
-        # 3. Enrich structured metadata fields on the Incident
-        enrich_fields: dict[str, str] = {
-            "report_generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        }
-        for k, v in (
-            ("ai_verdict", verdict),
-            ("ai_confidence", confidence),
-            ("recommended_action", recommended_action),
-            ("blast_radius", blast_radius),
-            ("mitre_techniques", mitre_techniques),
-            ("affected_hosts", affected_hosts),
-        ):
-            if v is not None and str(v).strip():
-                enrich_fields[k] = str(v).strip()
-
-        enrich_res = keep.request(
-            "POST",
-            f"/incidents/{enc}/enrich",
-            {"enrichments": enrich_fields, "force": True},
+            {"status": cur_status, "comment": report_html},
+            as_user=comment_author,
         )
 
         return json.dumps(
             {
                 "ok": True,
                 "incident_id": iid,
-                "url": f"{DEFAULT_KEEP_PUBLIC_URL}/incidents/{iid}",
-                "report_length": len(body_md),
-                "summary_updated": True,
-                "enriched_keys": sorted(enrich_fields.keys()),
+                "author": comment_author,
+                "url": f"{DEFAULT_KEEP_PUBLIC_URL}/incidents/{iid}/activity",
+                "report_length": len(report_html),
+                "format": "html",
                 "comment_response": comment_res,
-                "enrich_response": enrich_res,
+            },
+            indent=2,
+        )
+
+    @mcp.tool()
+    def keep_get_topology() -> str:
+        """Fetch Keep's live service/host Topology nodes and directed dependencies."""
+        raw = keep.request("GET", "/topology")
+        services = raw if isinstance(raw, list) else []
+        compact = [
+            {
+                "id": s.get("id"),
+                "service": s.get("service"),
+                "display_name": s.get("display_name"),
+                "ip_address": s.get("ip_address"),
+                "environment": s.get("environment"),
+                "team": s.get("team"),
+                "tags": s.get("tags") or [],
+                "dependencies": s.get("dependencies") or [],
+            }
+            for s in services
+            if isinstance(s, dict)
+        ]
+        return json.dumps({"count": len(compact), "services": compact}, indent=2)
+
+    @mcp.tool()
+    def keep_add_topology_link(
+        source_service: str,
+        target_service: str,
+        protocol: str = "observed",
+        source_ip: str | None = None,
+        target_ip: str | None = None,
+    ) -> str:
+        """Add or ensure a directed host/service link in Keep's Topology map (e.g. lateral movement)."""
+        src = (source_service or "").strip().lower().split(".", 1)[0]
+        dst = (target_service or "").strip().lower().split(".", 1)[0]
+        proto = (protocol or "observed").strip() or "observed"
+        if not src or not dst or src == dst:
+            return json.dumps({"error": "Distinct source_service and target_service are required"})
+
+        raw = keep.request("GET", "/topology")
+        services = raw if isinstance(raw, list) else []
+        by_name = {
+            str(s.get("service") or "").strip().lower(): s
+            for s in services
+            if isinstance(s, dict) and s.get("service")
+        }
+
+        def _ensure_node(name: str, ip: str | None) -> int:
+            existing = by_name.get(name)
+            if existing and existing.get("id") is not None:
+                return int(existing["id"])
+            payload: dict[str, Any] = {
+                "service": name,
+                "display_name": name,
+                "environment": "homelab-soc",
+                "team": "Tier-0 Protected" if is_tier0_protected(name) else "Discovered Host",
+            }
+            if ip and ip.strip():
+                payload["ip_address"] = ip.strip()
+            created = keep.request("POST", "/topology/service", payload)
+            if isinstance(created, dict) and created.get("id") is not None:
+                by_name[name] = created
+                return int(created["id"])
+            refreshed = keep.request("GET", "/topology")
+            for item in refreshed if isinstance(refreshed, list) else []:
+                if isinstance(item, dict) and str(item.get("service") or "").strip().lower() == name:
+                    by_name[name] = item
+                    return int(item["id"])
+            raise RuntimeError(f"Failed to create topology node '{name}'")
+
+        src_id = _ensure_node(src, source_ip)
+        dst_id = _ensure_node(dst, target_ip)
+
+        src_node = by_name.get(src) or {}
+        for dep in src_node.get("dependencies") or []:
+            if not isinstance(dep, dict):
+                continue
+            dep_sid = str(dep.get("serviceId") or dep.get("depends_on_service_id") or "")
+            dep_name = str(dep.get("serviceName") or "").strip().lower()
+            dep_proto = str(dep.get("protocol") or "").strip().lower()
+            if (dep_sid == str(dst_id) or dep_name == dst) and dep_proto == proto.lower():
+                return json.dumps(
+                    {
+                        "ok": True,
+                        "already_exists": True,
+                        "source": src,
+                        "target": dst,
+                        "protocol": proto,
+                        "topology_url": f"{DEFAULT_KEEP_PUBLIC_URL}/topology",
+                    },
+                    indent=2,
+                )
+
+        res = keep.request(
+            "POST",
+            "/topology/dependency",
+            {
+                "service_id": src_id,
+                "depends_on_service_id": dst_id,
+                "protocol": proto,
+            },
+        )
+        return json.dumps(
+            {
+                "ok": True,
+                "already_exists": False,
+                "source": src,
+                "target": dst,
+                "protocol": proto,
+                "topology_url": f"{DEFAULT_KEEP_PUBLIC_URL}/topology",
+                "response": res,
             },
             indent=2,
         )
