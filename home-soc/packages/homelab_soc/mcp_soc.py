@@ -66,6 +66,7 @@ def sanitize_readonly_clickhouse_sql(sql: str, *, max_rows: int = 200) -> str:
     if ";" in cleaned.rstrip(";"):
         raise SecurityPolicyError("Multi-statement SQL queries are forbidden")
     cleaned = cleaned.rstrip(";").strip()
+    cleaned = re.sub(r"\s+FORMAT\s+[A-Za-z0-9_]+\s*$", "", cleaned, flags=re.IGNORECASE).strip()
 
     upper = cleaned.upper()
     if not upper.startswith(("SELECT ", "WITH ")):
@@ -200,14 +201,44 @@ def build_mcp_soc_server() -> MCPServer:
     @mcp.tool()
     async def ocsf_query_sql(sql: str) -> str:
         """Execute a read-only ClickHouse SQL query against the `soc.*` OCSF telemetry tables."""
-        safe_sql = sanitize_readonly_clickhouse_sql(sql)
+        try:
+            safe_sql = sanitize_readonly_clickhouse_sql(sql)
+        except SecurityPolicyError as exc:
+            return json.dumps(
+                {
+                    "ok": False,
+                    "error": str(exc),
+                    "hint": "Query table soc.ocsf_events (read-only SELECT only)",
+                },
+                indent=2,
+            )
         query_with_fmt = f"{safe_sql} FORMAT JSONEachRow"
         auth = (ch_user, ch_pass) if ch_pass else None
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(ch_url, content=query_with_fmt.encode("utf-8"), auth=auth)
-            resp.raise_for_status()
-            rows = [line for line in resp.text.splitlines() if line.strip()]
-            return json.dumps({"row_count": len(rows), "rows": [json.loads(r) for r in rows]}, indent=2)
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.post(ch_url, content=query_with_fmt.encode("utf-8"), auth=auth)
+                resp.raise_for_status()
+                rows = [line for line in resp.text.splitlines() if line.strip()]
+                return json.dumps({"ok": True, "row_count": len(rows), "rows": [json.loads(r) for r in rows]}, indent=2)
+        except httpx.HTTPStatusError as exc:
+            return json.dumps(
+                {
+                    "ok": False,
+                    "status_code": exc.response.status_code,
+                    "error": exc.response.text[:400],
+                    "hint": "Query table soc.ocsf_events (read-only SELECT only; run SELECT * FROM soc.ocsf_events LIMIT 1 to inspect column names)",
+                },
+                indent=2,
+            )
+        except httpx.HTTPError as exc:
+            return json.dumps(
+                {
+                    "ok": False,
+                    "error": str(exc)[:400],
+                    "hint": "Query table soc.ocsf_events (read-only SELECT only)",
+                },
+                indent=2,
+            )
 
     @mcp.tool()
     async def soc_list_detector_verdicts(limit: int = 20, host_name: str = "") -> str:

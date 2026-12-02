@@ -93,3 +93,39 @@ def test_grr_triage_flow_guardrail_blocks_destructive_flows():
     for dangerous in ("ExecutePythonHack", "LaunchBinary", "Kill", "DeleteGRRTempFiles", "UpdateClient"):
         with pytest.raises(SecurityPolicyError):
             validate_grr_triage_flow(dangerous)
+
+
+def test_sanitize_readonly_clickhouse_sql_strips_trailing_semicolon_and_format():
+    from homelab_soc.mcp_soc import sanitize_readonly_clickhouse_sql
+
+    q1 = sanitize_readonly_clickhouse_sql("SELECT host_name FROM soc.ocsf_events LIMIT 5; ")
+    assert q1 == "SELECT host_name FROM soc.ocsf_events LIMIT 5"
+
+    q2 = sanitize_readonly_clickhouse_sql("SELECT count() FROM soc.ocsf_events FORMAT JSON;")
+    assert "FORMAT" not in q2.upper()
+    assert "LIMIT 200" in q2
+
+
+@pytest.mark.asyncio
+async def test_ocsf_query_sql_returns_structured_json_on_clickhouse_http_error(monkeypatch):
+    import json
+
+    import httpx
+    from homelab_soc.mcp_soc import build_mcp_soc_server
+
+    async def _fake_post(self, url, content=None, auth=None, **kwargs):
+        req = httpx.Request("POST", url)
+        return httpx.Response(400, text="Code: 47. DB::Exception: Unknown expression identifier 'bad_col'", request=req)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", _fake_post)
+    server = build_mcp_soc_server()
+    res = await server.call_tool("ocsf_query_sql", {"sql": "SELECT bad_col FROM soc.ocsf_events LIMIT 5"})
+    content = getattr(res, "content", res)
+    if isinstance(content, tuple):
+        content = content[0]
+    text = content[0].text if isinstance(content, list) else str(content)
+    payload = json.loads(text)
+    assert payload["ok"] is False
+    assert payload["status_code"] == 400
+    assert "Unknown expression identifier" in payload["error"]
+    assert "soc.ocsf_events" in payload["hint"]
