@@ -233,10 +233,11 @@ def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
     assert "method: 'POST'" in wf4_json
     assert "/api/detection_engine/signals/status" in wf4_json
 
-    # 9. Workflow 05 uses keep_alerts_query instead of dfir_iris_query
+    # 9. Workflow 05 wires Keep MCP (/keep/mcp) and Homelab SOC MCP (/soc/mcp)
     wf5_json = json.dumps(wf5)
-    assert "keep_alerts_query" in wf5_json
-    assert "soc-keep-backend:8080" in wf5_json
+    assert "MCP: Keep Alerts (/keep/mcp)" in wf5_json
+    assert "http://192.168.178.129:8800/keep/mcp" in wf5_json
+    assert "http://192.168.178.129:8800/soc/mcp" in wf5_json
 
 
 def test_native_keep_yaml_workflows_parse_cleanly() -> None:

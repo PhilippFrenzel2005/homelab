@@ -2097,32 +2097,8 @@ def build_wf_soc_ai_agent(
     keep_url: str = KEEP_INTERNAL_URL,
     keep_api_key: str = KEEP_API_KEY,
 ) -> dict[str, Any]:
-    """Build Workflow 05: SOC AI Agent wired to DiodeMCP + Keep (no DFIR-IRIS)."""
-    url_lit = json.dumps(keep_url.rstrip("/"))
-    key_lit = json.dumps(keep_api_key or KEEP_API_KEY)
-    keep_tool_code = (
-        f"const KEEP_URL = ($env.KEEP_INTERNAL_URL || {url_lit}).replace(/\\/$/, '');\n"
-        f"const KEEP_API_KEY = $env.KEEP_API_KEY || {key_lit};\n"
-        r"""
-const raw = String(query || 'alerts').trim().replace(/^\//, '');
-const allowed = ['alerts', 'workflows', 'providers'];
-if (!allowed.some(p => raw === p || raw.startsWith(`${p}/`) || raw.startsWith(`${p}?`))) {
-  return JSON.stringify({ error: 'Allowed read-only Keep endpoints: alerts, alerts/<fingerprint>, workflows, providers' });
-}
-try {
-  const res = await this.helpers.httpRequest({
-    method: 'GET',
-    url: `${KEEP_URL}/${raw}`,
-    headers: { 'X-API-KEY': KEEP_API_KEY, Accept: 'application/json' },
-    json: true,
-    timeout: 12000,
-  });
-  return JSON.stringify(res).slice(0, 6000);
-} catch (err) {
-  return JSON.stringify({ endpoint: raw, error: String(err.message || err) });
-}
-""".strip()
-    )
+    """Build Workflow 05: SOC AI Agent wired to DiodeMCP (/soc/mcp) + Keep MCP (/keep/mcp)."""
+    _ = (keep_url, keep_api_key)
 
     nodes: list[dict[str, Any]] = [
         {
@@ -2135,7 +2111,7 @@ try {
                 "public": False,
                 "options": {
                     "title": "Homelab SOC MCP Agent (DeepSeek V4.1 Flash)",
-                    "subtitle": "Connected live to DiodeMCP (/soc/mcp) & Keep Alerts",
+                    "subtitle": "Connected live to DiodeMCP (/soc/mcp) & Keep MCP (/keep/mcp)",
                 },
             },
         },
@@ -2147,27 +2123,19 @@ try {
             "parameters": {
                 "options": {
                     "systemMessage": (
-                        "You are Philipp's Homelab SOC AI Agent (DeepSeek V4.1 Flash) with live tool access to:\n"
-                        "1) Homelab SOC MCP (/soc/mcp): ClickHouse OCSF telemetry, Detector verdicts, PurpleForge.\n"
-                        "2) keep_alerts_query: Live Keep REST API (list/inspect alerts, enrichments, notes, workflows).\n"
-                        "Always ground answers in live tool data and include exact alert fingerprints and hostnames."
+                        "You are Philipp's Homelab SOC AI Agent (DeepSeek V4.1 Flash) with live MCP tool access to:\n"
+                        "1) Keep MCP (/keep/mcp): list/filter alerts, inspect alert details & notes, enrich alerts, "
+                        "append Markdown investigation notes, update alert statuses (auto-syncing to Elastic/Kibana), "
+                        "group alerts into Incidents, and trigger n8n adaptive-response workflows "
+                        "(n8n-elastic-host-context, n8n-ai-triage-enrich, n8n-sync-status-to-elastic, n8n-contain-host).\n"
+                        "2) Homelab SOC MCP (/soc/mcp): ClickHouse OCSF telemetry, Detector Bus verdicts, PurpleForge.\n"
+                        "Rules: Always ground answers in live tool output, cite exact alert fingerprints and hostnames, "
+                        "and NEVER attempt to contain Tier-0 hosts (win-dc01, daybreak, eclipse)."
                     )
                 }
             },
         },
         _openrouter_lm_node(OPENROUTER_CRED_NAME, openrouter_cred_id, model_id, [360, 560]),
-        {
-            "name": "keep_alerts_query",
-            "type": "@n8n/n8n-nodes-langchain.toolCode",
-            "typeVersion": 1.1,
-            "position": [820, 560],
-            "parameters": {
-                "name": "keep_alerts_query",
-                "description": "Read-only query against live Keep REST API (e.g. 'alerts', 'alerts/<fingerprint>', 'workflows').",
-                "language": "javaScript",
-                "jsCode": keep_tool_code,
-            },
-        },
     ]
 
     connections: dict[str, Any] = {
@@ -2176,9 +2144,6 @@ try {
         },
         OPENROUTER_CRED_NAME: {
             "ai_languageModel": [[{"node": "SOC AI Agent", "type": "ai_languageModel", "index": 0}]]
-        },
-        "keep_alerts_query": {
-            "ai_tool": [[{"node": "SOC AI Agent", "type": "ai_tool", "index": 0}]]
         },
     }
 
@@ -2203,6 +2168,29 @@ try {
             }
         )
         connections["MCP: Homelab SOC (/soc/mcp)"] = {
+            "ai_tool": [[{"node": "SOC AI Agent", "type": "ai_tool", "index": 0}]]
+        }
+
+        nodes.append(
+            {
+                "name": "MCP: Keep Alerts (/keep/mcp)",
+                "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
+                "typeVersion": 1.2,
+                "position": [820, 560],
+                "parameters": {
+                    "endpointUrl": "http://192.168.178.129:8800/keep/mcp",
+                    "serverTransport": "httpStreamable",
+                    "authentication": "bearerAuth",
+                },
+                "credentials": {
+                    "httpBearerAuth": {
+                        "id": mcp_bearer_cred_id,
+                        "name": MCP_BEARER_CRED_NAME,
+                    }
+                },
+            }
+        )
+        connections["MCP: Keep Alerts (/keep/mcp)"] = {
             "ai_tool": [[{"node": "SOC AI Agent", "type": "ai_tool", "index": 0}]]
         }
 
