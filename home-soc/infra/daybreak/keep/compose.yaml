@@ -1,0 +1,84 @@
+services:
+  soc-keep-ws:
+    image: quay.io/soketi/soketi:1.4-16-debian
+    container_name: soc-keep-ws
+    hostname: soc-keep-ws
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8471:6001"
+    environment:
+      - SOKETI_DEFAULT_APP_ID=1
+      - SOKETI_DEFAULT_APP_KEY=keepappkey
+      - SOKETI_DEFAULT_APP_SECRET=keepappsecret
+      - SOKETI_USER_AUTHENTICATION_TIMEOUT=3000
+    networks:
+      - keep_net
+
+  soc-keep-backend:
+    image: us-central1-docker.pkg.dev/keephq/keep/keep-api:latest
+    container_name: soc-keep-backend
+    hostname: soc-keep-backend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8470:8080"
+    environment:
+      - PORT=8080
+      - AUTH_TYPE=NO_AUTH
+      - DATABASE_CONNECTION_STRING=postgresql://keep:${KEEP_DB_PASSWORD}@soc-postgres:5432/keep
+      - SECRET_MANAGER_TYPE=FILE
+      - SECRET_MANAGER_DIRECTORY=/state
+      - PUSHER_APP_ID=1
+      - PUSHER_APP_KEY=keepappkey
+      - PUSHER_APP_SECRET=keepappsecret
+      - PUSHER_HOST=soc-keep-ws
+      - PUSHER_PORT=6001
+      - USE_NGROK=false
+      - POSTHOG_DISABLED=true
+      - SENTRY_DISABLED=true
+    volumes:
+      - ./state:/state
+    depends_on:
+      - soc-keep-ws
+    networks:
+      - keep_net
+      - soc_automation
+
+  soc-keep-frontend:
+    image: us-central1-docker.pkg.dev/keephq/keep/keep-ui:latest
+    container_name: soc-keep-frontend
+    hostname: soc-keep-frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8469:3000"
+    environment:
+      - AUTH_TYPE=NO_AUTH
+      - API_URL=http://soc-keep-backend:8080
+      - API_URL_CLIENT=/backend
+      - NEXTAUTH_SECRET=${KEEP_NEXTAUTH_SECRET}
+      - NEXTAUTH_URL=https://keep.frenzel.lol
+      - PUSHER_HOST=keep.frenzel.lol
+      - PUSHER_PORT=443
+      - PUSHER_APP_KEY=keepappkey
+      - POSTHOG_DISABLED=true
+      - SENTRY_DISABLED=true
+      - HIDE_NAVBAR_SERVICE_TOPOLOGY=true
+      - HIDE_NAVBAR_MAPPING=true
+      - HIDE_NAVBAR_EXTRACTION=true
+      - HIDE_NAVBAR_MAINTENANCE_WINDOW=true
+      - HIDE_NAVBAR_AI_PLUGINS=true
+      - HIDE_NAVBAR_DEDUPLICATION=true
+      - ALERT_SIDEBAR_FIELDS=severity,status,host,source_ip,dest_ip,user,mitre_tactic,mitre_technique,ai_verdict,ai_confidence,ai_summary,ai_recommended_action,kibana_alert,kibana_discover,arkime_pcap,grr_client,elastic_sync_status,containment_status
+    volumes:
+      - ./state:/state
+    depends_on:
+      - soc-keep-backend
+      - soc-keep-ws
+    networks:
+      - keep_net
+
+networks:
+  keep_net:
+    name: soc_keep_net
+    driver: bridge
+  soc_automation:
+    external: true

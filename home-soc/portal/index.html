@@ -674,13 +674,13 @@
 
   <!-- 4-KPI Summary Strip -->
   <section class="kpi-grid" aria-label="SOC Overview">
-    <a class="kpi" href="https://iris.frenzel.lol/" target="_blank" rel="noopener">
+    <a class="kpi" href="https://keep.frenzel.lol/alerts/feed" target="_blank" rel="noopener">
       <div class="kpi-top">
-        <span class="kpi-lbl">Cases &amp; Alerts</span>
+        <span class="kpi-lbl">Alert Queue</span>
         <span class="kpi-arrow">↗</span>
       </div>
-      <div class="kpi-val" id="k-iris">—</div>
-      <div class="kpi-sub">DFIR-IRIS</div>
+      <div class="kpi-val" id="k-keep">—</div>
+      <div class="kpi-sub" id="k-keep-sub">Keep</div>
     </a>
 
     <a class="kpi" href="https://elastic.frenzel.lol/app/security" target="_blank" rel="noopener">
@@ -799,6 +799,7 @@ const C = window.SocCore;
 let state = { status: null, ops: null, rangeMode: 'unknown' };
 
 const ICONS = {
+  keep: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
   iris: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg>',
   elastic: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M11 8v6M8 11h6"/></svg>',
   n8n: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7 15.3 7.3M8.7 13.3l6.6 3.4"/></svg>',
@@ -885,11 +886,21 @@ function renderAll() {
   document.getElementById('d-range').className = 'dot ' + (isAir ? 'ok' : (isNat ? 'warn' : ''));
   document.getElementById('s-range').textContent = state.rangeMode === 'unknown' ? 'Range: —' : state.rangeMode.toUpperCase();
 
-  // KPI 1: Cases & Alerts (DFIR-IRIS)
+  // KPI 1: Alert Queue (Keep)
   if (state.status) {
-    document.getElementById('k-iris').textContent = s.iris?.ok
-      ? `${C.fmt(s.iris.cases_count)} cases · ${C.fmt(s.iris.alerts_count)} alerts`
-      : 'Offline';
+    const keepEl = document.getElementById('k-keep');
+    const keepSub = document.getElementById('k-keep-sub');
+    if (s.keep?.ok) {
+      const firing = s.keep.firing_count ?? 0;
+      const total = s.keep.total_count ?? 0;
+      keepEl.textContent = `${C.fmt(firing)} firing`;
+      keepSub.textContent = `${C.fmt(total)} total in Keep`;
+      keepSub.className = firing > 0 ? 'kpi-sub warn' : 'kpi-sub';
+    } else {
+      keepEl.textContent = 'Offline';
+      keepSub.textContent = 'Keep unreachable';
+      keepSub.className = 'kpi-sub';
+    }
   }
 
   // KPI 2: SIEM Activity
@@ -902,7 +913,7 @@ function renderAll() {
       ? `${C.fmt(alerts24h ?? 0)} / 24h`
       : 'Offline';
     document.getElementById('k-siem-sub').textContent = s.elastic?.ok
-      ? `${C.fmt(s.elastic.rules_count ?? 0)} detection rules`
+      ? C.plural(s.elastic.rules_count ?? 0, 'detection rule')
       : 'Elastic unreachable';
   }
 
@@ -910,7 +921,8 @@ function renderAll() {
   if (state.status) {
     const grrOn = s.grr?.online_count ?? s.grr?.clients_count ?? 0;
     const grrTot = s.grr?.clients_count ?? 0;
-    document.getElementById('k-range').textContent = `${r.running ?? 0}/${r.total ?? 4} VMs`;
+    const totalVms = r.total ?? 4;
+    document.getElementById('k-range').textContent = `${r.running ?? 0}/${totalVms} ${totalVms === 1 ? 'VM' : 'VMs'}`;
     document.getElementById('k-range-sub').textContent = s.grr?.ok
       ? `${grrOn}/${grrTot} GRR online`
       : 'GRR offline';
@@ -1059,9 +1071,9 @@ function renderPalette() {
     ...C.SOC_APPS.map(a => ({
       group: 'SOC Applications',
       dot: state.status ? C.appState(a, s) : '',
-      title: a.name,
+      title: a.id === 'keep' ? 'Keep Alerts' : a.name,
       sub: a.domain,
-      search: `${a.name} ${a.domain} ${a.group} ${a.desc}`.toLowerCase(),
+      search: `${a.id === 'keep' ? 'Keep Alerts' : a.name} ${a.domain} ${a.group} ${a.desc}`.toLowerCase(),
       run: () => window.open(a.url, '_blank', 'noopener'),
     })),
     ...eps.map(ep => ({

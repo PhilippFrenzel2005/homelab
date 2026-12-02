@@ -331,3 +331,79 @@ def test_mitre_matrix_distinguishes_verified_and_network_only():
     }
     assert by_tid["T1558.003"] == "verified"
     assert by_tid["T1021.006"] == "network_only"
+
+
+def test_keep_health_check_and_alert_counts():
+    portal = _load_module("portal_api_keep", "portal/portal_api.py")
+
+    # 1. Gracefully offline when Keep is unreachable
+    offline = portal._check_keep(base_url="http://127.0.0.1:1")
+    assert offline == {
+        "ok": False,
+        "firing_count": 0,
+        "total_count": 0,
+        "url": "https://keep.frenzel.lol/alerts/feed",
+    }
+
+    # 2. Live /alerts count with X-API-KEY header & /healthcheck fallback
+    state: dict[str, object] = {"last_key": "", "fail_alerts": False}
+
+    class MockKeepHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            path = self.path.split("?", 1)[0]
+            if path == "/alerts":
+                state["last_key"] = self.headers.get("X-API-KEY", "")
+                if state["fail_alerts"]:
+                    self.send_response(500)
+                    self.end_headers()
+                    return
+                body = json.dumps(
+                    [
+                        {"id": "1", "name": "Kerberoasting", "status": "firing"},
+                        {"id": "2", "name": "AD CS ESC8", "status": "FIRING"},
+                        {"id": "3", "name": "Resolved Drill", "status": "resolved"},
+                    ]
+                ).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if path == "/healthcheck":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b"{}")
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, format: str, *args) -> None:
+            return
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), MockKeepHandler)
+    port = srv.server_address[1]
+    keep_url = f"http://127.0.0.1:{port}"
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        res = portal._check_keep(base_url=keep_url)
+        assert res == {
+            "ok": True,
+            "firing_count": 2,
+            "total_count": 3,
+            "url": "https://keep.frenzel.lol/alerts/feed",
+        }
+        assert state["last_key"] == "keep-noauth"
+
+        # Fallback to /healthcheck when /alerts fails
+        state["fail_alerts"] = True
+        fallback = portal._check_keep(base_url=keep_url)
+        assert fallback == {
+            "ok": True,
+            "firing_count": 0,
+            "total_count": 0,
+            "url": "https://keep.frenzel.lol/alerts/feed",
+        }
+    finally:
+        srv.shutdown()
+        srv.server_close()

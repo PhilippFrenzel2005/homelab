@@ -7,16 +7,16 @@
   const APPS = [
     // Investigate & Respond
     {
-      id: 'iris',
+      id: 'keep',
       section: 'soc',
-      name: 'DFIR-IRIS',
-      short: 'DFIR-IRIS',
-      url: 'https://iris.frenzel.lol/',
-      domain: 'iris.frenzel.lol',
+      name: 'Keep',
+      short: 'Keep',
+      url: 'https://keep.frenzel.lol/alerts/feed',
+      domain: 'keep.frenzel.lol',
       group: 'Investigate & Respond',
-      desc: 'Case management & triage',
-      metric: (s) => s.iris?.ok
-        ? `${fmt(s.iris.cases_count)} cases · ${fmt(s.iris.alerts_count)} alerts`
+      desc: 'Alert triage & n8n responses',
+      metric: (s) => s.keep?.ok
+        ? `${fmt(s.keep.firing_count ?? 0)} firing · ${fmt(s.keep.total_count ?? 0)} total`
         : 'offline',
     },
     {
@@ -29,7 +29,7 @@
       group: 'Investigate & Respond',
       desc: 'Alerts, KQL & Fleet',
       metric: (s) => s.elastic?.ok
-        ? `${fmt(s.elastic.alerts_count)} alerts · ${fmt(s.elastic.rules_count)} rules`
+        ? `${plural(s.elastic.alerts_count ?? 0, 'alert')} · ${plural(s.elastic.rules_count ?? 0, 'rule')}`
         : 'offline',
     },
     {
@@ -42,7 +42,7 @@
       group: 'Investigate & Respond',
       desc: 'Playbooks & AI triage',
       metric: (s) => s.n8n?.ok
-        ? `${s.n8n.active_workflows}/${s.n8n.total_workflows} workflows`
+        ? `${s.n8n.active_workflows}/${s.n8n.total_workflows} ${s.n8n.total_workflows === 1 ? 'workflow' : 'workflows'}`
         : 'offline',
     },
     {
@@ -108,7 +108,9 @@
       domain: 'range.frenzel.lol',
       group: 'Red & Purple Team',
       desc: 'Browser RDP & SSH',
-      metric: (s, r) => (s.guacamole?.ok ? `${r?.running ?? 0}/${r?.total ?? 4} VMs` : 'offline'),
+      metric: (s, r) => (s.guacamole?.ok
+        ? `${r?.running ?? 0}/${r?.total ?? 4} ${(r?.total ?? 4) === 1 ? 'VM' : 'VMs'}`
+        : 'offline'),
     },
     {
       id: 'bloodhound',
@@ -216,6 +218,10 @@
     return typeof n === 'number' && !Number.isNaN(n) ? n.toLocaleString() : '—';
   }
 
+  function plural(n, singular, pluralWord) {
+    return `${fmt(n)} ${n === 1 ? singular : (pluralWord || singular + 's')}`;
+  }
+
   function esc(s) {
     return String(s ?? '').replace(/[&<>"']/g, (c) => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -274,6 +280,7 @@
     SOC_APPS,
     MISC_APPS,
     fmt,
+    plural,
     esc,
     relTime,
     appOnline,

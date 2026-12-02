@@ -65,6 +65,9 @@ render_playbooks_widget_html = _SOC_WIDGETS.render_playbooks_widget_html
 ENV_PATH = Path("/srv/soc/.env")
 GRR_BASE_URL = os.environ.get("SOC_GRR_API_URL", "http://127.0.0.1:8899").rstrip("/")
 GRR_PUBLIC_URL = os.environ.get("SOC_GRR_PUBLIC_URL", "https://grr.frenzel.lol").rstrip("/")
+KEEP_BASE_URL = os.environ.get("SOC_KEEP_API_URL", "http://127.0.0.1:8470").rstrip("/")
+KEEP_PUBLIC_URL = "https://keep.frenzel.lol/alerts/feed"
+KEEP_API_KEY = os.environ.get("SOC_KEEP_API_KEY", "keep-noauth")
 RANGECTL_BIN = "/root/homelab/home-soc/.venv/bin/rangectl"
 PURPLE_BIN = "/root/homelab/home-soc/.venv/bin/soc-purple"
 PURPLE_RUNS_JSONL = Path("/srv/soc/data/purple-runs.jsonl")
@@ -326,6 +329,40 @@ def _check_nocobase(env: dict[str, str] | None = None) -> dict[str, Any]:
         if counts.get("ok"):
             return counts
     return {"ok": False, "cases_count": 0, "alerts_count": 0, "runs_count": 0}
+
+
+def _check_keep(base_url: str | None = None, api_key: str | None = None) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "ok": False,
+        "firing_count": 0,
+        "total_count": 0,
+        "url": KEEP_PUBLIC_URL,
+    }
+    base = (base_url or KEEP_BASE_URL).rstrip("/")
+    key = (api_key or KEEP_API_KEY).strip() or "keep-noauth"
+    code, body = _http_get(
+        f"{base}/alerts",
+        timeout=2.5,
+        headers={"X-API-KEY": key},
+    )
+    if code == 200:
+        try:
+            data = json.loads(body)
+            alerts = data if isinstance(data, list) else (data.get("alerts") if isinstance(data, dict) else None)
+            if isinstance(alerts, list):
+                out["ok"] = True
+                out["total_count"] = len(alerts)
+                out["firing_count"] = sum(
+                    1 for a in alerts if isinstance(a, dict) and str(a.get("status", "")).lower() == "firing"
+                )
+                return out
+        except (ValueError, TypeError, AttributeError):
+            pass
+
+    hc, _ = _http_get(f"{base}/healthcheck", timeout=2.5)
+    if hc == 200:
+        out["ok"] = True
+    return out
 
 
 def _check_iris(env: dict[str, str]) -> dict[str, Any]:
@@ -1644,8 +1681,9 @@ def fetch_grr_flow_results(client_id: str, flow_id: str, count: int = 40) -> tup
 
 def _collect_status() -> dict[str, Any]:
     env = _load_env()
-    with ThreadPoolExecutor(max_workers=20) as pool:
+    with ThreadPoolExecutor(max_workers=21) as pool:
         f_elastic = pool.submit(_check_elastic, env)
+        f_keep = pool.submit(_check_keep)
         f_iris = pool.submit(_check_iris, env)
         f_ncb = pool.submit(_check_nocobase, env)
         f_n8n = pool.submit(_check_n8n, env)
@@ -1671,6 +1709,7 @@ def _collect_status() -> dict[str, Any]:
             "timestamp": datetime.now(UTC).isoformat(),
             "services": {
                 "elastic": f_elastic.result(),
+                "keep": f_keep.result(),
                 "iris": f_iris.result(),
                 "nocobase": f_ncb.result(),
                 "n8n": f_n8n.result(),

@@ -6,8 +6,8 @@ Runs daily at 03:00 (soc-daily-yara-hunt.timer) and on-demand:
 3. Scans key filesystem paths across daybreak, eclipse, lin-srv01, and purple-01 with YARA.
 4. Fetches live Abuse.ch Feodo C2 IPs & OpenPhish domains and sweeps the last 24h of Elasticsearch `logs-*`.
 5. Indexes ECS hits/summaries into Elasticsearch `logs-soc.yara_hunt-default`, archives JSON reports
-   to `/srv/gdrive/hunt-reports/`, and forwards hits to n8n SOAR (`/webhook/soc-yara-hunt`) -> DFIR-IRIS
-   (with direct DFIR-IRIS `/alerts/add` fallback when hits are detected).
+   to `/srv/gdrive/hunt-reports/`, and forwards hits to n8n SOAR (`/webhook/soc-yara-hunt`) -> Keep
+   (with direct Keep `/alerts/event` fallback when hits are detected).
 """
 
 from __future__ import annotations
@@ -40,17 +40,19 @@ FEODO_IP_URL = "https://feodotracker.abuse.ch/downloads/ipblocklist.txt"
 URLHAUS_RECENT_URL = "https://openphish.com/feed.txt"
 ES_URL = "http://192.168.178.130:9200"
 
-# Verified live DFIR-IRIS v2.4.29 /manage/severities/list:
-# 1=Medium, 2=Unspecified, 3=Informational, 4=Low, 5=High, 6=Critical
-IRIS_SEVERITY_MAP: dict[str, int] = {
-    "medium": 1,
-    "unspecified": 2,
-    "informational": 3,
-    "info": 3,
-    "low": 4,
-    "high": 5,
-    "critical": 6,
+# Exact Keep AlertSeverity enum: critical | high | warning | info | low
+KEEP_SEVERITY_MAP: dict[str, str] = {
+    "critical": "critical",
+    "high": "high",
+    "medium": "warning",
+    "warning": "warning",
+    "low": "low",
+    "informational": "info",
+    "info": "info",
+    "unspecified": "info",
 }
+DEFAULT_KEEP_LOCAL_URL = "http://127.0.0.1:8470"
+DEFAULT_KEEP_API_KEY = "keep-noauth"
 
 SCAN_TARGETS: list[dict[str, Any]] = [
     {"host": "daybreak", "mode": "local", "paths": ["/tmp", "/var/tmp", "/dev/shm"]},
@@ -402,7 +404,7 @@ def _post_soar(webhook_url: str, payload: dict[str, Any]) -> int:
         return 0
 
 
-def _build_iris_alert_payload(
+def _build_keep_alert_payload(
     summary: str,
     description: str,
     severity: str,
@@ -411,91 +413,44 @@ def _build_iris_alert_payload(
     report: dict[str, Any],
     ts: str,
 ) -> dict[str, Any]:
-    """Build a DFIR-IRIS v2.4.29 alert payload for detected YARA/IOC threat hunt hits."""
-    alert_iocs: list[dict[str, Any]] = []
-    seen_iocs: set[tuple[int, str]] = set()
-    for h in yara_hits:
-        sha = str(h.get("sha256") or "").strip()
-        if sha and (113, sha) not in seen_iocs:
-            seen_iocs.add((113, sha))
-            alert_iocs.append(
-                {
-                    "ioc_value": sha,
-                    "ioc_description": f"YARA hit ({h.get('rule')}) at {h.get('file_path')} on {h.get('host')}",
-                    "ioc_tlp_id": 2,
-                    "ioc_type_id": 113,  # sha256
-                    "ioc_tags": "yara-hunt,malware-hash",
-                }
-            )
-    for h in ioc_hits:
-        dom = str(h.get("domain") or "").strip()
-        ip = str(h.get("destination_ip") or h.get("source_ip") or "").strip()
-        if dom and (20, dom) not in seen_iocs:
-            seen_iocs.add((20, dom))
-            alert_iocs.append(
-                {
-                    "ioc_value": dom,
-                    "ioc_description": f"Threat-intel domain match ({h.get('feed')}) on {h.get('host')}",
-                    "ioc_tlp_id": 2,
-                    "ioc_type_id": 20,  # domain
-                    "ioc_tags": f"ioc-hunt,{h.get('feed', 'threat-intel')}",
-                }
-            )
-        if ip and (76, ip) not in seen_iocs:
-            seen_iocs.add((76, ip))
-            alert_iocs.append(
-                {
-                    "ioc_value": ip,
-                    "ioc_description": f"Threat-intel IP match ({h.get('feed')}) on {h.get('host')}",
-                    "ioc_tlp_id": 2,
-                    "ioc_type_id": 76,  # ip-any
-                    "ioc_tags": f"ioc-hunt,{h.get('feed', 'threat-intel')}",
-                }
-            )
-
-    host_ip_map = {t["host"]: t.get("ip", "") for t in SCAN_TARGETS}
-    alert_assets: list[dict[str, Any]] = []
-    seen_hosts: set[str] = set()
-    for h in yara_hits + ioc_hits:
-        host = str(h.get("host") or "").strip()
-        if host and host != "unknown" and host not in seen_hosts:
-            seen_hosts.add(host)
-            asset: dict[str, Any] = {
-                "asset_name": host,
-                "asset_description": "Host with Daily YARA & IOC Threat Hunt hit",
-                "asset_type_id": 3,  # Linux - Server
-                "asset_tags": "yara-hunt,host",
-            }
-            if host_ip_map.get(host):
-                asset["asset_ip"] = host_ip_map[host]
-            alert_assets.append(asset)
-
+    """Build a Keep `POST /alerts/event` alert payload for detected YARA/IOC threat hunt hits."""
+    all_hits = yara_hits + ioc_hits
+    primary_host = str((all_hits[0] if all_hits else {}).get("host") or "daybreak").strip()
+    short_host = primary_host.lower().split(".", 1)[0] or "daybreak"
     kibana_hunt_url = _kibana_pivot('event.dataset:"soc.yara_hunt"')
+    grr_client_url = f"https://grr.frenzel.lol/v2/clients?q={urllib.parse.quote(primary_host, safe='')}"
+    fingerprint = f"yara-hunt-{ts[:10]}-{short_host}"
+
     return {
-        "alert_title": summary[:240],
-        "alert_description": description,
-        "alert_source": "Daily YARA & IOC Hunt",
-        "alert_source_ref": f"yara-hunt-{ts}",
-        "alert_source_link": kibana_hunt_url,
-        "alert_source_event_time": ts,
-        "alert_severity_id": IRIS_SEVERITY_MAP.get(severity.lower(), 1),
-        "alert_status_id": 2,  # New
-        "alert_customer_id": 1,
-        "alert_tags": ",".join(["yara-hunt", "threat-intel", *sorted(seen_hosts)]),
-        "alert_iocs": alert_iocs,
-        "alert_assets": alert_assets,
-        "alert_source_content": report,
+        "id": fingerprint,
+        "name": summary[:240],
+        "severity": KEEP_SEVERITY_MAP.get(severity.lower(), "high"),
+        "status": "firing",
+        "source": ["yara-hunt"],
+        "fingerprint": fingerprint,
+        "url": kibana_hunt_url,
+        "service": short_host,
+        "environment": "homelab-soc",
+        "lastReceived": ts,
+        "description": description[:2000],
+        "host": primary_host,
+        "hits_count": str(len(all_hits)),
+        "kibana_alert": kibana_hunt_url,
+        "kibana_discover": kibana_hunt_url,
+        "arkime_pcap": "https://pcap.frenzel.lol/sessions",
+        "grr_client": grr_client_url,
+        "yara_rules_loaded": str(report.get("yara_rules_loaded", 0)),
     }
 
 
-def _post_iris_alert_direct(iris_url: str, iris_key: str, payload: dict[str, Any]) -> int | None:
-    if not iris_url or not iris_key:
+def _post_keep_alert_direct(keep_url: str, keep_api_key: str, payload: dict[str, Any]) -> str | None:
+    if not keep_url:
         return None
     req = urllib.request.Request(
-        f"{iris_url.rstrip('/')}/alerts/add",
+        f"{keep_url.rstrip('/')}/alerts/event",
         data=json.dumps(payload).encode("utf-8"),
         headers={
-            "Authorization": f"Bearer {iris_key}",
+            "X-API-KEY": keep_api_key or DEFAULT_KEEP_API_KEY,
             "Content-Type": "application/json",
             "Accept": "application/json",
         },
@@ -503,10 +458,13 @@ def _post_iris_alert_direct(iris_url: str, iris_key: str, payload: dict[str, Any
     )
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-            return (body.get("data") or {}).get("alert_id")
+            raw = resp.read().decode("utf-8")
+            body = json.loads(raw) if raw else {}
+            if isinstance(body, dict):
+                return str(body.get("fingerprint") or payload.get("fingerprint") or "")
+            return str(payload.get("fingerprint") or "")
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        sys.stderr.write(f"[yara-hunt] Direct DFIR-IRIS alert fallback error: {exc}\n")
+        sys.stderr.write(f"[yara-hunt] Direct Keep alert fallback error: {exc}\n")
         return None
 
 
@@ -514,8 +472,8 @@ def main() -> int:
     started = datetime.now(UTC)
     env = _load_env()
     api_key = env.get("ELASTIC_API_KEY", "")
-    iris_url = env.get("IRIS_URL") or "http://127.0.0.1:8468"
-    iris_key = env.get("IRIS_API_KEY") or env.get("SOC_IRIS_API_KEY", "")
+    keep_url = env.get("KEEP_LOCAL_URL") or DEFAULT_KEEP_LOCAL_URL
+    keep_api_key = env.get("KEEP_API_KEY") or DEFAULT_KEEP_API_KEY
     hunt_webhook = env.get("N8N_HUNT_WEBHOOK_URL") or "http://127.0.0.1:5678/webhook/soc-yara-hunt"
 
     rule_meta = _refresh_yara_rules()
@@ -599,7 +557,7 @@ def main() -> int:
             f"**Automated Daily YARA & IOC Hunt** found **{len(all_hits)} hit(s)** across `{', '.join(report['hosts_scanned'])}`.",
             f"- **YARA Rules Evaluated:** `{rule_meta['rule_count']}` ({', '.join(yarc_names)})",
             f"- **Threat Intel Feeds:** `{len(bad_ips)}` Feodo C2 IPs, `{len(bad_domains)}` OpenPhish domains",
-            f'- **Kibana Discover — YARA Hunt Logs:** <a href="{kibana_hunt_url}" target="_blank">Inspect YARA & IOC Hits in Elastic</a>',
+            f"- **Kibana Discover — YARA Hunt Logs:** [Inspect YARA & IOC Hits in Elastic]({kibana_hunt_url})",
             "\n### Findings",
         ]
         for h in all_hits[:20]:
@@ -626,10 +584,10 @@ def main() -> int:
         },
     )
 
-    iris_fallback_id: int | None = None
+    keep_fallback_fp: str | None = None
     if all_hits and soar_status not in (200, 201, 202):
-        iris_payload = _build_iris_alert_payload(summary, "\n".join(lines), severity, yara_hits, ioc_hits, report, ts)
-        iris_fallback_id = _post_iris_alert_direct(iris_url, iris_key, iris_payload)
+        keep_payload = _build_keep_alert_payload(summary, "\n".join(lines), severity, yara_hits, ioc_hits, report, ts)
+        keep_fallback_fp = _post_keep_alert_direct(keep_url, keep_api_key, keep_payload)
 
     print(
         json.dumps(
@@ -639,7 +597,7 @@ def main() -> int:
                 "feodo_ips": len(bad_ips),
                 "urlhaus_domains": len(bad_domains),
                 "n8n_http": soar_status,
-                "iris_fallback_alert_id": iris_fallback_id,
+                "keep_fallback_fingerprint": keep_fallback_fp,
             }
         ),
         flush=True,
