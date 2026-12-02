@@ -6,9 +6,11 @@ import html
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -18,8 +20,10 @@ from mcp.server.mcpserver import MCPServer
 DEFAULT_KEEP_URL = os.environ.get("KEEP_INTERNAL_URL", "http://soc-keep-backend:8080").rstrip("/")
 DEFAULT_KEEP_API_KEY = os.environ.get("KEEP_API_KEY", "keep-noauth")
 DEFAULT_KEEP_PUBLIC_URL = os.environ.get("KEEP_PUBLIC_URL", "https://keep.frenzel.lol").rstrip("/")
+DEFAULT_N8N_INTERNAL_URL = os.environ.get("N8N_INTERNAL_URL", "http://soc-n8n:5678").rstrip("/")
 DEFAULT_AI_AUTHOR = os.environ.get("KEEP_AI_AUTHOR", "AI Investigator")
 DEFAULT_KEEP_TENANT_ID = os.environ.get("KEEP_TENANT_ID", "keep")
+FOLLOWUP_COOLDOWN_SECONDS = 20.0
 
 VALID_STATUSES = {"firing", "acknowledged", "resolved", "suppressed"}
 VALID_SEVERITIES = {"critical", "high", "warning", "info", "low"}
@@ -297,9 +301,53 @@ def resolve_workflow(client: KeepClient, workflow_id_or_name: str) -> dict[str, 
     raise ValueError(f"Workflow '{key}' not found. Available: {', '.join(available)}")
 
 
-def build_keep_mcp_server(client: KeepClient | None = None) -> MCPServer:
+def _default_followup_webhook(payload: dict[str, Any]) -> bool:
+    """Fire best-effort async POST to n8n Workflow 08 for follow-up incident investigation."""
+    url = f"{DEFAULT_N8N_INTERNAL_URL}/webhook/soc-ai-investigate"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return 200 <= int(getattr(resp, "status", 200)) < 300
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
+
+
+def build_keep_mcp_server(
+    client: KeepClient | None = None,
+    *,
+    followup_callback: Callable[[dict[str, Any]], bool] | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> MCPServer:
     """Build and return the configured MCPServer for Keep."""
     keep = client or KeepClient()
+    dispatch_followup = followup_callback or _default_followup_webhook
+    last_followup_by_incident: dict[str, float] = {}
+
+    def _trigger_followup(iid: str, fps: list[str], *, enabled: bool) -> tuple[bool, bool]:
+        """Return (triggered, debounced) enforcing FOLLOWUP_COOLDOWN_SECONDS per Incident."""
+        if not enabled or not iid or not fps:
+            return False, False
+        now_ts = float(clock())
+        prev = last_followup_by_incident.get(iid)
+        if prev is not None and (now_ts - prev) < FOLLOWUP_COOLDOWN_SECONDS:
+            return False, True
+        last_followup_by_incident[iid] = now_ts
+        ok = bool(
+            dispatch_followup(
+                {
+                    "incident_id": iid,
+                    "mode": "followup",
+                    "new_fingerprints": fps,
+                }
+            )
+        )
+        return ok, False
+
     mcp = MCPServer(
         "keep-mcp",
         instructions=(
@@ -585,13 +633,79 @@ def build_keep_mcp_server(client: KeepClient | None = None) -> MCPServer:
         severity: str = "high",
         alert_fingerprints: list[str] | None = None,
     ) -> str:
-        """Create a Keep Incident and optionally attach related alert fingerprints to it."""
+        """Create a Keep Incident and optionally attach related alert fingerprints to it.
+
+        Deduplicates against open (firing/acknowledged) Incidents sharing the same name or any
+        overlapping alert fingerprint so racing bursts never create duplicate Incidents.
+        """
         clean_name = (name or "").strip()
         if not clean_name:
             return json.dumps({"error": "name is required"})
         sev = (severity or "high").strip().lower()
         if sev not in VALID_SEVERITIES:
             sev = "high"
+        fps = [str(f).strip() for f in (alert_fingerprints or []) if str(f).strip()]
+
+        # Dedup guard against racing bursts creating duplicate open Incidents
+        try:
+            existing_raw = keep.request("GET", "/incidents?limit=50&offset=0")
+            existing_items = existing_raw.get("items", existing_raw) if isinstance(existing_raw, dict) else existing_raw
+        except (RuntimeError, ValueError, TypeError):
+            existing_items = []
+
+        open_statuses = {"firing", "acknowledged"}
+        name_l = clean_name.lower()
+        fp_set = set(fps)
+        dedup_match: dict[str, Any] | None = None
+        for cand in existing_items if isinstance(existing_items, list) else []:
+            if not isinstance(cand, dict):
+                continue
+            if str(cand.get("status") or "").lower() not in open_statuses:
+                continue
+            cand_name = str(cand.get("user_generated_name") or cand.get("ai_generated_name") or "").strip().lower()
+            if cand_name == name_l:
+                dedup_match = cand
+                break
+            if fp_set and cand.get("id"):
+                try:
+                    enc_cand = urllib.parse.quote(str(cand["id"]), safe="")
+                    linked_raw = keep.request("GET", f"/incidents/{enc_cand}/alerts?limit=50&offset=0")
+                    linked_items = linked_raw.get("items", linked_raw) if isinstance(linked_raw, dict) else linked_raw
+                    linked_fps = {
+                        str(a.get("fingerprint") or a.get("id") or "").strip()
+                        for a in (linked_items if isinstance(linked_items, list) else [])
+                        if isinstance(a, dict)
+                    }
+                    if fp_set & linked_fps:
+                        dedup_match = cand
+                        break
+                except (RuntimeError, ValueError, TypeError):
+                    linked_fps = set()
+
+        if dedup_match and dedup_match.get("id"):
+            existing_id = str(dedup_match["id"])
+            attached: list[str] = []
+            followup_triggered = False
+            followup_debounced = False
+            if fps:
+                enc_existing = urllib.parse.quote(existing_id, safe="")
+                keep.request("POST", f"/incidents/{enc_existing}/alerts", fps)
+                attached = fps
+                followup_triggered, followup_debounced = _trigger_followup(existing_id, fps, enabled=True)
+            return json.dumps(
+                {
+                    "ok": True,
+                    "deduplicated": True,
+                    "incident_id": existing_id,
+                    "name": dedup_match.get("user_generated_name") or clean_name,
+                    "severity": dedup_match.get("severity") or sev,
+                    "attached_fingerprints": attached,
+                    "followup_triggered": followup_triggered,
+                    "followup_debounced": followup_debounced,
+                    "url": f"{DEFAULT_KEEP_PUBLIC_URL}/incidents/{existing_id}",
+                },
+                indent=2,
+            )
 
         inc = keep.request(
             "POST",
@@ -604,16 +718,15 @@ def build_keep_mcp_server(client: KeepClient | None = None) -> MCPServer:
             },
         )
         inc_id = inc.get("id") if isinstance(inc, dict) else None
-        attached: list[str] = []
-        if inc_id and alert_fingerprints:
-            fps = [str(f).strip() for f in alert_fingerprints if str(f).strip()]
-            if fps:
-                keep.request("POST", f"/incidents/{inc_id}/alerts", fps)
-                attached = fps
+        attached = []
+        if inc_id and fps:
+            keep.request("POST", f"/incidents/{inc_id}/alerts", fps)
+            attached = fps
 
         return json.dumps(
             {
                 "ok": True,
+                "deduplicated": False,
                 "incident_id": inc_id,
                 "name": clean_name,
                 "severity": sev,
@@ -660,19 +773,30 @@ def build_keep_mcp_server(client: KeepClient | None = None) -> MCPServer:
         )
 
     @mcp.tool()
-    def keep_attach_alerts_to_incident(incident_id: str, alert_fingerprints: list[str]) -> str:
-        """Attach one or more alert fingerprints to an existing Keep Incident."""
+    def keep_attach_alerts_to_incident(
+        incident_id: str,
+        alert_fingerprints: list[str],
+        trigger_investigation: bool = True,
+    ) -> str:
+        """Attach one or more alert fingerprints to an existing Keep Incident.
+
+        When trigger_investigation is True (default), triggers an async incremental follow-up
+        investigation in n8n Workflow 08 with a 20-second per-incident burst cooldown.
+        """
         iid = (incident_id or "").strip()
         fps = [str(f).strip() for f in (alert_fingerprints or []) if str(f).strip()]
         if not iid or not fps:
             return json.dumps({"error": "incident_id and non-empty alert_fingerprints are required"})
         enc = urllib.parse.quote(iid, safe="")
         res = keep.request("POST", f"/incidents/{enc}/alerts", fps)
+        followup_triggered, followup_debounced = _trigger_followup(iid, fps, enabled=bool(trigger_investigation))
         return json.dumps(
             {
                 "ok": True,
                 "incident_id": iid,
                 "attached_fingerprints": fps,
+                "followup_triggered": followup_triggered,
+                "followup_debounced": followup_debounced,
                 "url": f"{DEFAULT_KEEP_PUBLIC_URL}/incidents/{iid}",
                 "response": res,
             },

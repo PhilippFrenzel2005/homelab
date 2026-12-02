@@ -284,12 +284,13 @@ async def test_keep_mcp_create_incident_with_alerts() -> None:
             "name": "Purple Team WinRM Chain",
             "description": "Correlated lateral movement",
             "severity": "high",
-            "alert_fingerprints": ["fp-ws01", "fp-dc01"],
+            "alert_fingerprints": ["fp-dc01"],
         },
     )
     assert created["ok"] is True
+    assert created["deduplicated"] is False
     assert created["incident_id"] == "inc-new"
-    assert created["attached_fingerprints"] == ["fp-ws01", "fp-dc01"]
+    assert created["attached_fingerprints"] == ["fp-dc01"]
 
 
 @pytest.mark.asyncio
@@ -371,3 +372,82 @@ async def test_keep_mcp_incident_report_attach_and_status() -> None:
     )
     assert st["ok"] is True
     assert client.incidents["inc-1"]["status"] == "acknowledged"
+
+
+@pytest.mark.asyncio
+async def test_keep_mcp_attach_followup_debounce_and_create_dedup() -> None:
+    client = FakeKeepClient()
+    now = [1000.0]
+    webhooks: list[dict[str, Any]] = []
+
+    def _fake_followup(payload: dict[str, Any]) -> bool:
+        webhooks.append(payload)
+        return True
+
+    mcp = build_keep_mcp_server(client, followup_callback=_fake_followup, clock=lambda: now[0])
+
+    # 1. First attach fires follow-up webhook immediately
+    r1 = await _call(mcp, "keep_attach_alerts_to_incident", {"incident_id": "inc-1", "alert_fingerprints": ["fp-dc01"]})
+    assert r1["ok"] is True
+    assert r1["followup_triggered"] is True
+    assert r1["followup_debounced"] is False
+    assert webhooks == [{"incident_id": "inc-1", "mode": "followup", "new_fingerprints": ["fp-dc01"]}]
+
+    # 2. Second attach 5s later is debounced (attaches alert, skips duplicate follow-up run)
+    now[0] += 5.0
+    r2 = await _call(mcp, "keep_attach_alerts_to_incident", {"incident_id": "inc-1", "alert_fingerprints": ["fp-ws01"]})
+    assert r2["ok"] is True
+    assert r2["followup_triggered"] is False
+    assert r2["followup_debounced"] is True
+    assert len(webhooks) == 1
+
+    # 3. After >20s cooldown expires, follow-up fires again
+    now[0] += 21.0
+    r3 = await _call(mcp, "keep_attach_alerts_to_incident", {"incident_id": "inc-1", "alert_fingerprints": ["fp-dc01"]})
+    assert r3["followup_triggered"] is True
+    assert r3["followup_debounced"] is False
+    assert len(webhooks) == 2
+
+    # 4. Explicit opt-out never fires follow-up
+    now[0] += 30.0
+    r4 = await _call(
+        mcp,
+        "keep_attach_alerts_to_incident",
+        {"incident_id": "inc-1", "alert_fingerprints": ["fp-dc01"], "trigger_investigation": False},
+    )
+    assert r4["followup_triggered"] is False
+    assert r4["followup_debounced"] is False
+    assert len(webhooks) == 2
+
+    # 5. keep_create_incident deduplicates against matching open Incident name instead of POST /incidents
+    post_before = sum(1 for m, p, _ in client.calls if m == "POST" and p == "/incidents")
+    dedup = await _call(
+        mcp,
+        "keep_create_incident",
+        {
+            "name": "ad kill chain",
+            "description": "Duplicate racing burst",
+            "severity": "high",
+            "alert_fingerprints": ["fp-dc01"],
+        },
+    )
+    post_after = sum(1 for m, p, _ in client.calls if m == "POST" and p == "/incidents")
+    assert dedup["ok"] is True
+    assert dedup["deduplicated"] is True
+    assert dedup["incident_id"] == "inc-1"
+    assert post_after == post_before
+
+    # 6. keep_create_incident also deduplicates when an overlapping alert fingerprint is already on an open Incident
+    fp_dedup = await _call(
+        mcp,
+        "keep_create_incident",
+        {
+            "name": "Brand New Racing Title",
+            "description": "Same alert fp-ws01 racing",
+            "severity": "high",
+            "alert_fingerprints": ["fp-ws01"],
+        },
+    )
+    assert fp_dedup["ok"] is True
+    assert fp_dedup["deduplicated"] is True
+    assert fp_dedup["incident_id"] == "inc-1"
