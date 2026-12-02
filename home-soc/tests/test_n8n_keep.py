@@ -88,7 +88,7 @@ def test_build_pivot_links_and_keep_payload_are_clean_drilldowns_only() -> None:
     assert payload["name"] == "Suspicious WinRM Encoded PowerShell Execution"
     assert payload["severity"] == "high"
     assert payload["status"] == "firing"
-    assert payload["source"] == ["elastic-security"]
+    assert payload["source"] == ["elastic"]
     assert payload["fingerprint"] == "elastic-sig-winrm-ws01-9988"
     assert payload["url"] == links["kibana_alert"]
     assert payload["host"] == "win-ws01.corp.soc.lab"
@@ -178,7 +178,7 @@ def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
         "soc-keep-backend:8080",
         "X-API-KEY",
         "alerts/event",
-        "elastic-security",
+        "source: ['elastic']",
         "kibana_alert",
         "kibana_discover",
         "arkime_pcap",
