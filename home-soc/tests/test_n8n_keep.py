@@ -84,13 +84,22 @@ def test_build_pivot_links_and_keep_payload_are_clean_drilldowns_only() -> None:
     assert links["arkime_pcap"] in md
     assert links["grr_client"] in md
 
-    payload = mod.build_keep_alert_payload(alert)
+    payload = mod.build_keep_alert_payload(
+        _sample_alert(
+            domain="c2.evil.test",
+            ioc_url="http://c2.evil.test/stage2.ps1",
+            file_hash="a" * 64,
+        )
+    )
     assert payload["name"] == "Suspicious WinRM Encoded PowerShell Execution"
     assert payload["severity"] == "high"
     assert payload["status"] == "firing"
     assert payload["source"] == ["elastic"]
     assert payload["fingerprint"] == "elastic-sig-winrm-ws01-9988"
     assert payload["url"] == links["kibana_alert"]
+    assert payload["domain"] == "c2.evil.test"
+    assert payload["ioc_url"] == "http://c2.evil.test/stage2.ps1"
+    assert payload["file_hash"] == "a" * 64
     assert payload["host"] == "win-ws01.corp.soc.lab"
     assert payload["source_ip"] == "10.66.66.50"
     assert payload["dest_ip"] == "10.66.66.11"
@@ -198,12 +207,15 @@ def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
         "kibana_discover",
         "arkime_pcap",
         "grr_client",
+        "domain",
+        "ioc_url",
+        "file_hash",
         "/webhook/soc-ai-correlate",
     ):
         assert token in wf1_json, f"Expected {token!r} in Workflow 01"
     assert "soc-ai-triage" not in wf1_json
 
-    # 5. Workflow 06 supports adaptive responses + AI worker triggers + Tier-0 DC guardrail (no ai_retriage)
+    # 5. Workflow 06 supports adaptive responses + AI worker triggers + Resolve closure sync + Tier-0 guardrail
     assert [n["name"] for n in wf6["nodes"]] == [
         "Keep Action Webhook",
         "Execute Keep Adaptive Response",
@@ -216,6 +228,8 @@ def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
         "contain_host",
         "ai_correlate",
         "ai_investigate",
+        "sync_incident_resolved",
+        "SOC Automation",
         "elastic_sync_status",
         "host_events_60m",
         "host_context_summary",
@@ -231,10 +245,11 @@ def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
     assert "ai_retriage" not in wf6_json
     assert "soc-ai-triage" not in wf6_json
 
-    # 6. Workflow 02 posts YARA hits directly into Keep with source yara-hunt and triggers async AI correlation
+    # 6. Workflow 02 posts YARA hits directly into Keep with source yara-hunt, IOC fields, and async AI correlation
     wf2_json = json.dumps(wf2)
     assert "yara-hunt" in wf2_json
     assert "alerts/event" in wf2_json
+    assert "file_hash" in wf2_json
     assert "/webhook/soc-ai-correlate" in wf2_json
     assert "soc-ai-triage" not in wf2_json
 
@@ -304,7 +319,7 @@ def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
     assert "keep_create_incident" in wf7_agent["parameters"]["options"]["systemMessage"]
     assert wf7["connections"]["Respond 202 Accepted"]["main"][0][0]["node"] == "AI Incident Correlator"
 
-    # 10. Workflow 08 (AI Incident Investigator) responds 202, waits for alerts, wires 5 MCPs, writes Keep report
+    # 10. Workflow 08 (AI Incident Investigator) responds 202, waits for alerts, wires 6 MCPs (incl. OpenCTI read-only), supports follow-up mode & audit table
     wf8_mcps = {
         n["name"]: n["parameters"]["endpointUrl"]
         for n in wf8["nodes"]
@@ -315,13 +330,26 @@ def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
         "MCP: Elastic SIEM (/elastic/mcp)": "http://192.168.178.129:8800/elastic/mcp",
         "MCP: Arkime PCAP (/arkime/mcp)": "http://192.168.178.129:8800/arkime/mcp",
         "MCP: BloodHound AD (/bloodhound/mcp)": "http://192.168.178.129:8800/bloodhound/mcp",
+        "MCP: OpenCTI (/opencti/mcp)": "http://192.168.178.129:8800/opencti/mcp",
         "MCP: Homelab SOC (/soc/mcp)": "http://192.168.178.129:8800/soc/mcp",
     }
+    wf8_prep = next(n for n in wf8["nodes"] if n["name"] == "Prepare Investigation Prompt")
+    assert "followup" in wf8_prep["parameters"]["jsCode"]
+    assert "new_fingerprints" in wf8_prep["parameters"]["jsCode"]
     wf8_agent = next(n for n in wf8["nodes"] if n["name"] == "AI Incident Investigator")
     assert wf8_agent["parameters"]["promptType"] == "define"
     assert wf8_agent["parameters"]["text"] == "={{ $json.agent_prompt }}"
-    assert "keep_get_incident" in wf8_agent["parameters"]["options"]["systemMessage"]
-    assert "keep_add_incident_report" in wf8_agent["parameters"]["options"]["systemMessage"]
+    wf8_sys = wf8_agent["parameters"]["options"]["systemMessage"]
+    for token in (
+        "keep_get_incident",
+        "keep_add_incident_report",
+        "OpenCTI (/opencti/mcp)",
+        "READ-ONLY",
+        "Checks Performed & Links",
+        "ui_url",
+        "open until Philipp",
+    ):
+        assert token in wf8_sys, f"Expected {token!r} in Workflow 08 systemMessage"
     assert wf8["connections"]["Respond 202 Accepted"]["main"][0][0]["node"] == "Wait for Attached Alerts"
     assert wf8["connections"]["Wait for Attached Alerts"]["main"][0][0]["node"] == "AI Incident Investigator"
 
@@ -329,7 +357,7 @@ def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
 def test_native_keep_yaml_workflows_parse_cleanly() -> None:
     mod = _load_module("wire_n8n_keep", WIRE_SCRIPT)
     keep_wfs = mod.build_all_keep_workflows()
-    assert len(keep_wfs) == 5
+    assert len(keep_wfs) == 6
     by_name = {w["name"]: yaml.safe_load(w["yaml"]) for w in keep_wfs}
 
     expected_alert_wfs = {
@@ -339,7 +367,10 @@ def test_native_keep_yaml_workflows_parse_cleanly() -> None:
         "n8n-ai-correlate-incident": "ai_correlate",
     }
     assert "n8n-ai-triage-enrich" not in by_name
-    assert set(by_name.keys()) == set(expected_alert_wfs.keys()) | {"n8n-ai-investigate-incident"}
+    assert set(by_name.keys()) == set(expected_alert_wfs.keys()) | {
+        "n8n-ai-investigate-incident",
+        "n8n-sync-incident-resolved",
+    }
 
     for name, expected_action in expected_alert_wfs.items():
         doc = by_name[name]
@@ -373,6 +404,19 @@ def test_native_keep_yaml_workflows_parse_cleanly() -> None:
     assert inv_body["action"] == "ai_investigate"
     assert inv_body["incident_id"] == "{{ incident.id }}"
 
+    # Verify incident resolved closure sync workflow triggers on incident:updated with strict resolved guard
+    res_wf = by_name["n8n-sync-incident-resolved"]["workflow"]
+    res_triggers = res_wf["triggers"]
+    assert {t["type"] for t in res_triggers} == {"incident", "manual"}
+    res_inc_trigger = next(t for t in res_triggers if t["type"] == "incident")
+    assert res_inc_trigger["events"] == ["updated"]
+    res_action = res_wf["actions"][0]
+    assert res_action.get("if") == "'{{ incident.status }}' == 'resolved'"
+    res_body = res_action["provider"]["with"]["body"]
+    assert res_body["action"] == "sync_incident_resolved"
+    assert res_body["incident_id"] == "{{ incident.id }}"
+    assert res_body["status"] == "{{ incident.status }}"
+
 
 def test_daily_yara_hunt_builds_keep_payload_without_iris() -> None:
     yara_mod = _load_module("daily_ioc_yara_hunt", YARA_SCRIPT)
@@ -405,13 +449,14 @@ def test_cli_dry_run_exits_cleanly(tmp_path: Path, capsys) -> None:
     rc = mod.main(["--dry-run", "--env-file", str(fake_env)])
     assert rc == 0
     out = capsys.readouterr().out
-    assert "Dry-run OK: built 7 n8n workflows + 5 Keep YAML workflows" in out
+    assert "Dry-run OK: built 7 n8n workflows + 6 Keep YAML workflows" in out
     assert "soc-keep-action" in out
     assert "soc-ai-correlate" in out
     assert "soc-ai-investigate" in out
     assert "n8n-sync-status-to-elastic" in out
     assert "n8n-ai-correlate-incident" in out
     assert "n8n-ai-investigate-incident" in out
+    assert "n8n-sync-incident-resolved" in out
     assert "soc-ai-triage" not in out
     assert "n8n-ai-triage-enrich" not in out
 

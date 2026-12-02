@@ -25,6 +25,7 @@ Native Keep Workflows registered via Keep API:
   3. n8n-contain-host             (manual)
   4. n8n-ai-correlate-incident    (manual)
   5. n8n-ai-investigate-incident  (incident events=[created] + manual)
+  6. n8n-sync-incident-resolved   (incident events=[updated] if status=='resolved' + manual)
 """
 
 from __future__ import annotations
@@ -83,6 +84,7 @@ INVESTIGATOR_MCP_ENDPOINTS: tuple[tuple[str, str], ...] = (
     ("MCP: Elastic SIEM (/elastic/mcp)", "/elastic/mcp"),
     ("MCP: Arkime PCAP (/arkime/mcp)", "/arkime/mcp"),
     ("MCP: BloodHound AD (/bloodhound/mcp)", "/bloodhound/mcp"),
+    ("MCP: OpenCTI (/opencti/mcp)", "/opencti/mcp"),
     ("MCP: Homelab SOC (/soc/mcp)", "/soc/mcp"),
 )
 
@@ -391,6 +393,26 @@ def build_keep_alert_payload(alert: dict[str, Any]) -> dict[str, Any]:
     if message:
         concise_desc = f"{concise_desc} — {message[:400]}"
 
+    raw_alert = alert.get("raw_alert") if isinstance(alert.get("raw_alert"), dict) else {}
+    domain = str(
+        alert.get("domain")
+        or (raw_alert.get("dns", {}).get("question", {}).get("name") if isinstance(raw_alert.get("dns"), dict) else "")
+        or raw_alert.get("dns.question.name")
+        or ""
+    ).strip()
+    ioc_url = str(
+        alert.get("ioc_url")
+        or (raw_alert.get("url", {}).get("original") if isinstance(raw_alert.get("url"), dict) else "")
+        or raw_alert.get("url.original")
+        or ""
+    ).strip()
+    file_hash = str(
+        alert.get("file_hash")
+        or (raw_alert.get("file", {}).get("hash", {}).get("sha256") if isinstance(raw_alert.get("file"), dict) else "")
+        or raw_alert.get("file.hash.sha256")
+        or ""
+    ).strip()
+
     return {
         "id": alert_id,
         "name": str(alert.get("summary") or rule_name)[:240],
@@ -407,6 +429,9 @@ def build_keep_alert_payload(alert: dict[str, Any]) -> dict[str, Any]:
         "source_ip": src_ip,
         "dest_ip": dst_ip,
         "user": user_name,
+        "domain": domain,
+        "ioc_url": ioc_url,
+        "file_hash": file_hash,
         "mitre_tactic": ", ".join(mitre_tactics),
         "mitre_technique": ", ".join(mitre_techniques),
         "elastic_alert_id": alert_id,
@@ -1049,6 +1074,25 @@ if (mitreTechniques.length) summaryBits.push(`MITRE: ${mitreTechniques.join(', '
 let conciseDesc = summaryBits.join(' | ');
 if (message) conciseDesc = `${conciseDesc} — ${message.slice(0, 400)}`;
 
+const domain = String(
+  body.domain ||
+  (rawAlert.dns && rawAlert.dns.question && rawAlert.dns.question.name) ||
+  rawAlert['dns.question.name'] ||
+  ''
+).trim();
+const iocUrl = String(
+  body.ioc_url ||
+  (rawAlert.url && rawAlert.url.original) ||
+  rawAlert['url.original'] ||
+  ''
+).trim();
+const fileHash = String(
+  body.file_hash ||
+  (rawAlert.file && rawAlert.file.hash && rawAlert.file.hash.sha256) ||
+  rawAlert['file.hash.sha256'] ||
+  ''
+).trim();
+
 const alertName = String(body.summary || ruleName).slice(0, 240);
 
 const keepPayload = {
@@ -1067,6 +1111,9 @@ const keepPayload = {
   source_ip: srcIp,
   dest_ip: dstIp,
   user: userName,
+  domain,
+  ioc_url: iocUrl,
+  file_hash: fileHash,
   mitre_tactic: mitreTactics.join(', '),
   mitre_technique: mitreTechniques.join(', '),
   elastic_alert_id: alertId,
@@ -1497,11 +1544,95 @@ try {
         investigate_response: invResp,
       };
     }
+  } else if (action === 'sync_incident_resolved') {
+    const incidentId = String(body.incident_id || body.id || '').trim();
+    const incidentStatus = String(body.status || '').trim().toLowerCase();
+    if (!incidentId) {
+      result = {
+        ok: false,
+        action: 'sync_incident_resolved',
+        error: 'incident_id is required for sync_incident_resolved',
+      };
+    } else if (incidentStatus && incidentStatus !== 'resolved') {
+      result = {
+        ok: true,
+        skipped: true,
+        action: 'sync_incident_resolved',
+        incident_id: incidentId,
+        status: incidentStatus,
+        reason: 'Incident status is not resolved',
+      };
+    } else {
+      const linkedRaw = await keepReq('GET', `incidents/${encodeURIComponent(incidentId)}/alerts?limit=100&offset=0`);
+      const linkedAlerts = Array.isArray(linkedRaw && linkedRaw.items)
+        ? linkedRaw.items
+        : (Array.isArray(linkedRaw) ? linkedRaw : []);
+      const resolvedFps = [];
+      const elasticIds = [];
+      for (const al of linkedAlerts) {
+        if (!al || typeof al !== 'object') continue;
+        const fp = String(al.fingerprint || al.id || '').trim();
+        const curSt = String(al.status || '').trim().toLowerCase();
+        if (fp && curSt !== 'resolved') {
+          await enrichKeepAlert(fp, { status: 'resolved' });
+          resolvedFps.push(fp);
+        }
+        const eid = String(
+          al.elastic_alert_id ||
+          (fp.startsWith('elastic-') ? fp.slice('elastic-'.length) : '')
+        ).trim();
+        if (eid && !elasticIds.includes(eid)) {
+          elasticIds.push(eid);
+        }
+      }
+      let kibanaClosed = false;
+      let kibanaResp = null;
+      if (elasticIds.length > 0 && resolvedFps.length > 0) {
+        try {
+          kibanaResp = await this.helpers.httpRequest({
+            method: 'POST',
+            url: `${N8N_INTERNAL_URL}/webhook/soc-elastic-ack`,
+            body: { signal_ids: elasticIds, status: 'closed' },
+            json: true,
+            timeout: 12000,
+          });
+          kibanaClosed = Boolean(kibanaResp && kibanaResp.ok);
+        } catch (err) {
+          kibanaResp = { ok: false, error: String(err && err.message ? err.message : err) };
+        }
+      }
+      if (resolvedFps.length > 0) {
+        const msgHtml = `<p><strong>Incident resolved:</strong> automatically closed <code>${resolvedFps.length}</code> linked Keep alert(s) and synced <code>${elasticIds.length}</code> alert(s) to Kibana Elastic (<code>${kibanaClosed ? 'closed' : 'attempted'}</code>).</p>`;
+        try {
+          await this.helpers.httpRequest({
+            method: 'POST',
+            url: `${KEEP_URL}/incidents/${encodeURIComponent(incidentId)}/comment`,
+            headers: {
+              Authorization: `Bearer ${JSON.stringify({ tenant_id: 'keep', user_id: 'SOC Automation' })}`,
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: { status: 'resolved', comment: msgHtml },
+            json: true,
+            timeout: 10000,
+          });
+        } catch (_) {}
+      }
+      result = {
+        ok: true,
+        action: 'sync_incident_resolved',
+        incident_id: incidentId,
+        resolved_keep_alerts: resolvedFps.length,
+        closed_elastic_ids: elasticIds,
+        kibana_closed: kibanaClosed,
+        kibana_response: kibanaResp,
+      };
+    }
   } else {
     result = {
       ok: false,
       action: action || 'missing',
-      error: `Unsupported action '${action}'. Supported: sync_elastic, elastic_host_context, contain_host, ai_correlate, ai_investigate`,
+      error: `Unsupported action '${action}'. Supported: sync_elastic, elastic_host_context, contain_host, ai_correlate, ai_investigate, sync_incident_resolved`,
     };
   }
 } catch (err) {
@@ -1618,6 +1749,11 @@ const kibanaUrl = String(body.kibana_url || 'https://elastic.frenzel.lol/app/dis
 const grrClient = `https://grr.frenzel.lol/v2/clients?q=${encodeURIComponent(primaryHost)}`;
 const fingerprint = String(body.fingerprint || `yara-hunt-${ts.slice(0, 10)}-${primaryHost}`).trim();
 
+const firstHit = allHits[0] || {};
+const domain = String(body.domain || firstHit.domain || '').trim();
+const iocUrl = String(body.ioc_url || firstHit.url || '').trim();
+const fileHash = String(body.file_hash || firstHit.sha256 || firstHit.hash || '').trim();
+
 const keepPayload = {
   id: fingerprint,
   name: summary,
@@ -1631,6 +1767,9 @@ const keepPayload = {
   lastReceived: ts,
   description,
   host: primaryHost,
+  domain,
+  ioc_url: iocUrl,
+  file_hash: fileHash,
   hits_count: String(hitsCount),
   kibana_alert: kibanaUrl,
   kibana_discover: kibanaUrl,
@@ -2125,19 +2264,36 @@ const incidentName = String(body.incident_name || body.user_generated_name || bo
 const severity = String(body.severity || 'high').trim().toLowerCase();
 const status = String(body.status || 'firing').trim().toLowerCase();
 const alertsCount = body.alerts_count ?? '';
+const mode = String(body.mode || 'initial').trim().toLowerCase() === 'followup' ? 'followup' : 'initial';
+const newFingerprints = Array.isArray(body.new_fingerprints)
+  ? body.new_fingerprints.map((f) => String(f).trim()).filter(Boolean)
+  : [];
 
-const promptLines = [
-  'Investigate the following Keep Incident and publish a full Markdown Investigation Report back into Keep:',
-  `- Incident ID: ${incidentId || '(MISSING — abort)'}`,
-  incidentName ? `- Incident Name: ${incidentName}` : '',
-  `- Severity: ${severity}`,
-  `- Status: ${status}`,
-  alertsCount !== '' ? `- Reported Alerts Count: ${alertsCount}` : '',
-  '',
-  'Step 1: Call `keep_get_incident` with the exact Incident ID above to inspect all linked alerts, entities, and drilldown URLs.',
-  'Step 2: Pivot across Elastic SIEM, Arkime PCAP, BloodHound AD, and ClickHouse OCSF MCP tools to gather real evidence.',
-  'Step 3: Publish the structured Markdown report directly onto this Keep Incident using `keep_add_incident_report`.',
-].filter(Boolean);
+const promptLines = mode === 'followup'
+  ? [
+      'FOLLOW-UP INVESTIGATION — New alert(s) were just attached to an existing open Keep Incident:',
+      `- Incident ID: ${incidentId || '(MISSING — abort)'}`,
+      incidentName ? `- Incident Name: ${incidentName}` : '',
+      `- Mode: followup`,
+      newFingerprints.length ? `- Newly Attached Alert Fingerprints: ${newFingerprints.join(', ')}` : '',
+      '',
+      'Step 1: Call `keep_get_incident` with the Incident ID above and focus on the newly attached alert(s) in context of the existing Incident.',
+      'Step 2: Run targeted checks across Elastic SIEM, Arkime PCAP, BloodHound AD, OpenCTI (read-only), and Homelab SOC for the new entities/TTPs.',
+      'Step 3: Publish a concise incremental HTML follow-up comment (`## AI Follow-Up Update — New Alert Attached`) via `keep_add_incident_report`, including a compact `Checks Performed & Links` table with the verbatim `ui_url` returned by every tool.',
+    ].filter(Boolean)
+  : [
+      'Investigate the following Keep Incident and publish a verifiable Investigation Report under Activity:',
+      `- Incident ID: ${incidentId || '(MISSING — abort)'}`,
+      incidentName ? `- Incident Name: ${incidentName}` : '',
+      `- Mode: initial`,
+      `- Severity: ${severity}`,
+      `- Status: ${status}`,
+      alertsCount !== '' ? `- Reported Alerts Count: ${alertsCount}` : '',
+      '',
+      'Step 1: Call `keep_get_incident` with the exact Incident ID above to inspect all linked alerts, entities, IOCs (IPs, domains, hashes, MITRE techniques), and drilldown URLs.',
+      'Step 2: Pivot across Elastic SIEM, Arkime PCAP, BloodHound AD, OpenCTI (READ-ONLY), and Homelab SOC MCP tools to gather real evidence and exact `ui_url` links.',
+      'Step 3: Publish the structured report directly under Activity using `keep_add_incident_report`, including the mandatory `Checks Performed & Links` table with verbatim `ui_url` links.',
+    ].filter(Boolean);
 
 return [{
   json: {
@@ -2146,6 +2302,8 @@ return [{
     workflow: '08 - AI Incident Investigator -> Keep',
     incident_id: incidentId,
     incident_name: incidentName,
+    mode,
+    new_fingerprints: newFingerprints,
     severity,
     status,
     agent_prompt: promptLines.join('\n'),
@@ -2165,41 +2323,45 @@ return [{ json: item }];
 
     system_message = (
         "You are Philipp's autonomous SOC Tier-2 AI Incident Investigator for Keep (https://keep.frenzel.lol).\n"
-        "You have live MCP tool access to 5 SOC telemetry & case tools:\n"
+        "You have live MCP tool access to 6 SOC telemetry, CTI & case tools:\n"
         "1) Keep Alerts & Incidents (/keep/mcp): keep_get_incident, keep_list_alerts, keep_add_incident_report, "
         "keep_get_topology, keep_add_topology_link.\n"
-        "2) Elastic SIEM (/elastic/mcp): query logs-* ECS telemetry, process execution, authentication, Suricata, "
-        "and Elastic Security alerts.\n"
-        "3) Arkime PCAP (/arkime/mcp): search full packet capture sessions & flows by source/dest IP or port.\n"
-        "4) BloodHound AD (/bloodhound/mcp): analyze Active Directory principals, group memberships, attack paths, "
-        "and Tier-0 exposure in corp.soc.lab.\n"
-        "5) Homelab SOC (/soc/mcp): query ClickHouse OCSF telemetry & Detector Bus verdicts.\n\n"
+        "2) Elastic SIEM (/elastic/mcp): query logs-* ECS telemetry, host activity, and Kibana alerts/rules (returns exact `ui_url`).\n"
+        "3) Arkime PCAP (/arkime/mcp): search full packet capture sessions & host connections (returns exact `ui_url`).\n"
+        "4) BloodHound AD (/bloodhound/mcp): analyze Active Directory principals, Tier-0 attack paths, and read-only Cypher (returns exact `ui_url`).\n"
+        "5) OpenCTI (/opencti/mcp) — READ-ONLY ONLY: search STIX observables, indicators, reports, and MITRE ATT&CK patterns "
+        "(opencti_search_observables, opencti_search_indicators, opencti_search_reports, opencti_search_attack_patterns; returns exact `ui_url`). "
+        "NEVER call opencti_create_observable in this workflow.\n"
+        "6) Homelab SOC (/soc/mcp): query ClickHouse `soc.ocsf_events` telemetry, Detector Bus verdicts, and endpoint lineage.\n\n"
         "STRICT INVESTIGATION PROCEDURE:\n"
-        "1. ALWAYS start by calling `keep_get_incident(incident_id)` to retrieve the Incident metadata and ALL "
-        "linked alerts (hosts, source/dest IPs, users, MITRE techniques, timestamps, and drilldown links).\n"
-        "2. Gather concrete evidence from the relevant MCPs (keep queries focused and fast; NEVER fabricate logs "
+        "1. ALWAYS start by calling `keep_get_incident(incident_id)` to retrieve the Incident metadata and ALL linked alerts "
+        "(hosts, source/dest IPs, users, domains, file hashes, MITRE techniques, timestamps, and drilldown links).\n"
+        "2. Gather concrete evidence from the relevant MCPs (keep queries focused and fast; NEVER fabricate logs or URLs "
         "— explicitly note when a query returns 0 hits):\n"
-        "   - Query Elastic SIEM for host/process/user activity around the alert timeframe.\n"
-        "   - Query Arkime PCAP for network flows involving the source/dest IPs (if any valid IPs are present).\n"
-        "   - Query BloodHound AD if a Windows host or AD user is involved to assess Tier-0 blast radius.\n"
-        "   - Query Homelab SOC OCSF/verdicts if relevant.\n"
+        "   - Query Elastic SIEM (`elastic_host_activity` / `elastic_search_logs`) for host/process/user activity.\n"
+        "   - Query Arkime PCAP (`arkime_search_sessions` / `arkime_host_connections`) for valid source/dest IPs.\n"
+        "   - Query OpenCTI READ-ONLY (`opencti_search_observables` / `opencti_search_indicators` / `opencti_search_attack_patterns`) "
+        "for observed IPs, domains, hashes, and MITRE techniques.\n"
+        "   - Query BloodHound AD (`bh_shortest_path_to_tier0` / `bh_search_nodes`) if a Windows host or AD user is involved.\n"
+        "   - Query Homelab SOC verdicts/lineage/OCSF if relevant.\n"
         "   - If you observe a new lateral-movement or network connection between two hosts in Arkime/Elastic, "
         "call `keep_add_topology_link(source_service, target_service, protocol=...)` so the Keep Topology map reflects it.\n"
         "3. MANDATORY FINAL STEP: Call `keep_add_incident_report(...)` on the exact `incident_id`.\n"
-        "   This posts a clean, formatted HTML report strictly as an Activity comment authored by 'AI Investigator' "
+        "   This posts a formatted HTML report strictly as an Activity comment authored by 'AI Investigator' "
         "(NEVER create custom AI enrichment fields on the Incident header).\n"
-        "   Pass:\n"
-        "   - `verdict`: one of TRUE_POSITIVE, SUSPICIOUS, FALSE_POSITIVE, BENIGN_PURPLE_TEAM\n"
-        "   - `confidence`: high, medium, or low\n"
-        "   - `report_markdown`: a well-structured Markdown report (automatically rendered as rich HTML in Activity) with:\n"
+        "   - In `initial` mode, include these sections:\n"
         "       ## AI Investigation Report\n"
         "       ### Executive Summary\n"
-        "       ### Linked Alerts & Entities (use a compact Markdown table)\n"
-        "       ### Evidence Findings (Elastic / Arkime / BloodHound / OCSF)\n"
+        "       ### Checks Performed & Links  <-- MANDATORY Markdown table with columns: | Tool / Source | Query / Check Executed | Result Summary | Direct Link |\n"
+        "         Every row MUST use the exact verbatim `ui_url` returned by the MCP tool (or the alert's Kibana/Arkime/GRR drilldown URL) formatted as `[Open in ...](url)`. NEVER invent or guess URLs.\n"
+        "       ### Evidence Findings (Elastic / Arkime / OpenCTI / BloodHound / OCSF)\n"
         "       ### Blast Radius & Tier-0 Risk\n"
-        "       ### Investigation Drilldowns (clickable Kibana, Arkime, and GRR links from the alerts)\n"
-        "       ### Recommended Next Steps\n\n"
+        "       ### Recommended Next Steps\n"
+        "   - In `followup` mode, post a concise incremental update (`## AI Follow-Up Update — New Alert Attached`) covering ONLY the newly attached alert(s), "
+        "whether the verdict/risk changed, and a compact `### Checks Performed & Links` table with verbatim `ui_url` links.\n\n"
         "HARD GUARDRAILS:\n"
+        "- Every Incident MUST stay open until Philipp resolves it — NEVER call `keep_update_incident_status` or auto-close alerts.\n"
+        "- OpenCTI is strictly READ-ONLY in this workflow — NEVER create observables or write to OpenCTI.\n"
         "- NEVER add custom AI enrichment fields to the Incident header (comment under Activity ONLY).\n"
         "- NEVER execute containment actions inside this workflow (only recommend them).\n"
         "- NEVER recommend auto-containment for Tier-0 hosts (win-dc01, daybreak, eclipse); require manual out-of-band admin review.\n"
@@ -2471,12 +2633,36 @@ def build_all_keep_workflows(
             alerts_count: "{{{{ incident.alerts_count }}}}"
 """
 
+    wf_sync_incident_resolved = f"""workflow:
+  id: n8n-sync-incident-resolved
+  name: n8n-sync-incident-resolved
+  description: When an Incident is resolved in Keep, automatically resolve all linked Keep alerts and close them in Kibana Elastic Security via n8n SOAR.
+  triggers:
+    - type: incident
+      events:
+        - updated
+    - type: manual
+  actions:
+    - name: n8n-sync-incident-resolved
+      if: "'{{{{ incident.status }}}}' == 'resolved'"
+      provider:
+        type: webhook
+        config: "{provider_ref}"
+        with:
+          body:
+            action: sync_incident_resolved
+            incident_id: "{{{{ incident.id }}}}"
+            incident_name: "{{{{ incident.user_generated_name }}}}"
+            status: "{{{{ incident.status }}}}"
+"""
+
     return [
         {"name": "n8n-sync-status-to-elastic", "yaml": wf_sync_elastic},
         {"name": "n8n-elastic-host-context", "yaml": wf_host_context},
         {"name": "n8n-contain-host", "yaml": wf_contain_host},
         {"name": "n8n-ai-correlate-incident", "yaml": wf_ai_correlate},
         {"name": "n8n-ai-investigate-incident", "yaml": wf_ai_investigate},
+        {"name": "n8n-sync-incident-resolved", "yaml": wf_sync_incident_resolved},
     ]
 
 
