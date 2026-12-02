@@ -229,6 +229,8 @@ def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
         "ai_correlate",
         "ai_investigate",
         "sync_incident_resolved",
+        "incidentstatus",
+        "synced:closed",
         "SOC Automation",
         "elastic_sync_status",
         "host_events_60m",
@@ -411,7 +413,8 @@ def test_native_keep_yaml_workflows_parse_cleanly() -> None:
     res_inc_trigger = next(t for t in res_triggers if t["type"] == "incident")
     assert res_inc_trigger["events"] == ["updated"]
     res_action = res_wf["actions"][0]
-    assert res_action.get("if") == "'{{ incident.status }}' == 'resolved'"
+    assert "IncidentStatus.RESOLVED" in str(res_action.get("if") or "")
+    assert "'resolved'" in str(res_action.get("if") or "")
     res_body = res_action["provider"]["with"]["body"]
     assert res_body["action"] == "sync_incident_resolved"
     assert res_body["incident_id"] == "{{ incident.id }}"

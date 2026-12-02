@@ -1546,87 +1546,106 @@ try {
     }
   } else if (action === 'sync_incident_resolved') {
     const incidentId = String(body.incident_id || body.id || '').trim();
-    const incidentStatus = String(body.status || '').trim().toLowerCase();
+    let incidentStatus = String(body.status || '').trim().toLowerCase().replace(/^incidentstatus\./, '');
     if (!incidentId) {
       result = {
         ok: false,
         action: 'sync_incident_resolved',
         error: 'incident_id is required for sync_incident_resolved',
       };
-    } else if (incidentStatus && incidentStatus !== 'resolved') {
-      result = {
-        ok: true,
-        skipped: true,
-        action: 'sync_incident_resolved',
-        incident_id: incidentId,
-        status: incidentStatus,
-        reason: 'Incident status is not resolved',
-      };
     } else {
-      const linkedRaw = await keepReq('GET', `incidents/${encodeURIComponent(incidentId)}/alerts?limit=100&offset=0`);
-      const linkedAlerts = Array.isArray(linkedRaw && linkedRaw.items)
-        ? linkedRaw.items
-        : (Array.isArray(linkedRaw) ? linkedRaw : []);
-      const resolvedFps = [];
-      const elasticIds = [];
-      for (const al of linkedAlerts) {
-        if (!al || typeof al !== 'object') continue;
-        const fp = String(al.fingerprint || al.id || '').trim();
-        const curSt = String(al.status || '').trim().toLowerCase();
-        if (fp && curSt !== 'resolved') {
-          await enrichKeepAlert(fp, { status: 'resolved' });
-          resolvedFps.push(fp);
-        }
-        const eid = String(
-          al.elastic_alert_id ||
-          (fp.startsWith('elastic-') ? fp.slice('elastic-'.length) : '')
-        ).trim();
-        if (eid && !elasticIds.includes(eid)) {
-          elasticIds.push(eid);
-        }
-      }
-      let kibanaClosed = false;
-      let kibanaResp = null;
-      if (elasticIds.length > 0 && resolvedFps.length > 0) {
+      if (!incidentStatus) {
         try {
-          kibanaResp = await this.helpers.httpRequest({
-            method: 'POST',
-            url: `${N8N_INTERNAL_URL}/webhook/soc-elastic-ack`,
-            body: { signal_ids: elasticIds, status: 'closed' },
-            json: true,
-            timeout: 12000,
-          });
-          kibanaClosed = Boolean(kibanaResp && kibanaResp.ok);
-        } catch (err) {
-          kibanaResp = { ok: false, error: String(err && err.message ? err.message : err) };
-        }
-      }
-      if (resolvedFps.length > 0) {
-        const msgHtml = `<p><strong>Incident resolved:</strong> automatically closed <code>${resolvedFps.length}</code> linked Keep alert(s) and synced <code>${elasticIds.length}</code> alert(s) to Kibana Elastic (<code>${kibanaClosed ? 'closed' : 'attempted'}</code>).</p>`;
-        try {
-          await this.helpers.httpRequest({
-            method: 'POST',
-            url: `${KEEP_URL}/incidents/${encodeURIComponent(incidentId)}/comment`,
-            headers: {
-              Authorization: `Bearer ${JSON.stringify({ tenant_id: 'keep', user_id: 'SOC Automation' })}`,
-              'Content-Type': 'application/json',
-              Accept: 'application/json',
-            },
-            body: { status: 'resolved', comment: msgHtml },
-            json: true,
-            timeout: 10000,
-          });
+          const curInc = await keepReq('GET', `incidents/${encodeURIComponent(incidentId)}`);
+          incidentStatus = String((curInc && curInc.status) || '').trim().toLowerCase().replace(/^incidentstatus\./, '');
         } catch (_) {}
       }
-      result = {
-        ok: true,
-        action: 'sync_incident_resolved',
-        incident_id: incidentId,
-        resolved_keep_alerts: resolvedFps.length,
-        closed_elastic_ids: elasticIds,
-        kibana_closed: kibanaClosed,
-        kibana_response: kibanaResp,
-      };
+      if (incidentStatus !== 'resolved') {
+        result = {
+          ok: true,
+          skipped: true,
+          action: 'sync_incident_resolved',
+          incident_id: incidentId,
+          status: incidentStatus || 'unknown',
+          reason: 'Incident status is not resolved',
+        };
+      } else {
+        const linkedRaw = await keepReq('GET', `incidents/${encodeURIComponent(incidentId)}/alerts?limit=100&offset=0`);
+        const linkedAlerts = Array.isArray(linkedRaw && linkedRaw.items)
+          ? linkedRaw.items
+          : (Array.isArray(linkedRaw) ? linkedRaw : []);
+        const resolvedKeepFps = [];
+        const elasticAlertsToClose = [];
+        const elasticIds = [];
+        for (const al of linkedAlerts) {
+          if (!al || typeof al !== 'object') continue;
+          const fp = String(al.fingerprint || al.id || '').trim();
+          const curSt = String(al.status || '').trim().toLowerCase();
+          if (fp && curSt !== 'resolved') {
+            await enrichKeepAlert(fp, { status: 'resolved' });
+            resolvedKeepFps.push(fp);
+          }
+          const syncSt = String(al.elastic_sync_status || '').trim().toLowerCase();
+          const eid = String(
+            al.elastic_alert_id ||
+            (fp.startsWith('elastic-') ? fp.slice('elastic-'.length) : '')
+          ).trim();
+          if (eid && !syncSt.startsWith('synced:closed') && !elasticIds.includes(eid)) {
+            elasticIds.push(eid);
+            if (fp) elasticAlertsToClose.push(fp);
+          }
+        }
+        let kibanaClosed = false;
+        let kibanaResp = null;
+        if (elasticIds.length > 0) {
+          try {
+            kibanaResp = await this.helpers.httpRequest({
+              method: 'POST',
+              url: `${N8N_INTERNAL_URL}/webhook/soc-elastic-ack`,
+              body: { signal_ids: elasticIds, status: 'closed' },
+              json: true,
+              timeout: 12000,
+            });
+            kibanaClosed = Boolean(kibanaResp && kibanaResp.ok);
+          } catch (err) {
+            kibanaResp = { ok: false, error: String(err && err.message ? err.message : err) };
+          }
+          const syncLabel = kibanaClosed
+            ? `synced:closed (${nowIso})`
+            : `synced:closed_attempted (${nowIso})`;
+          for (const fp of elasticAlertsToClose) {
+            try {
+              await enrichKeepAlert(fp, { elastic_sync_status: syncLabel });
+            } catch (_) {}
+          }
+        }
+        if (resolvedKeepFps.length > 0 || elasticIds.length > 0) {
+          const msgHtml = `<p><strong>Incident resolved:</strong> synced closure for <code>${linkedAlerts.length}</code> linked alert(s) (<code>${resolvedKeepFps.length}</code> newly marked resolved in Keep, <code>${elasticIds.length}</code> closed in Kibana Elastic: <code>${kibanaClosed ? 'closed' : 'attempted'}</code>).</p>`;
+          try {
+            await this.helpers.httpRequest({
+              method: 'POST',
+              url: `${KEEP_URL}/incidents/${encodeURIComponent(incidentId)}/comment`,
+              headers: {
+                Authorization: `Bearer ${JSON.stringify({ tenant_id: 'keep', user_id: 'SOC Automation' })}`,
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+              },
+              body: { status: 'resolved', comment: msgHtml },
+              json: true,
+              timeout: 10000,
+            });
+          } catch (_) {}
+        }
+        result = {
+          ok: true,
+          action: 'sync_incident_resolved',
+          incident_id: incidentId,
+          resolved_keep_alerts: resolvedKeepFps.length,
+          closed_elastic_ids: elasticIds,
+          kibana_closed: kibanaClosed,
+          kibana_response: kibanaResp,
+        };
+      }
     }
   } else {
     result = {
@@ -2644,7 +2663,7 @@ def build_all_keep_workflows(
     - type: manual
   actions:
     - name: n8n-sync-incident-resolved
-      if: "'{{{{ incident.status }}}}' == 'resolved'"
+      if: "'{{{{ incident.status }}}}' in ['resolved', 'IncidentStatus.RESOLVED']"
       provider:
         type: webhook
         config: "{provider_ref}"

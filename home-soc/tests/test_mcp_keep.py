@@ -29,6 +29,9 @@ class FakeKeepClient:
                 "source": ["elastic"],
                 "source_ip": "10.66.66.50",
                 "dest_ip": "10.66.66.11",
+                "domain": "c2.evil.test",
+                "ioc_url": "http://c2.evil.test/stage2.ps1",
+                "file_hash": "a" * 64,
                 "mitre_technique": "T1021.006",
                 "note": "Initial AI triage note",
                 "kibana_alert": "https://elastic.frenzel.lol/app/security/alerts",
@@ -301,6 +304,9 @@ async def test_keep_mcp_incident_report_attach_and_status() -> None:
     detail = await _call(mcp, "keep_get_incident", {"incident_id": "inc-1"})
     assert detail["id"] == "inc-1"
     assert len(detail["alerts"]) == 1
+    assert detail["alerts"][0]["domain"] == "c2.evil.test"
+    assert detail["alerts"][0]["ioc_url"] == "http://c2.evil.test/stage2.ps1"
+    assert detail["alerts"][0]["file_hash"] == "a" * 64
 
     attached = await _call(
         mcp,
@@ -393,9 +399,9 @@ async def test_keep_mcp_attach_followup_debounce_and_create_dedup() -> None:
     assert r1["followup_debounced"] is False
     assert webhooks == [{"incident_id": "inc-1", "mode": "followup", "new_fingerprints": ["fp-dc01"]}]
 
-    # 2. Second attach 5s later is debounced (attaches alert, skips duplicate follow-up run)
+    # 2. Second attach 5s later (new alert) is debounced (attaches alert, skips duplicate follow-up run)
     now[0] += 5.0
-    r2 = await _call(mcp, "keep_attach_alerts_to_incident", {"incident_id": "inc-1", "alert_fingerprints": ["fp-ws01"]})
+    r2 = await _call(mcp, "keep_attach_alerts_to_incident", {"incident_id": "inc-1", "alert_fingerprints": ["fp-new2"]})
     assert r2["ok"] is True
     assert r2["followup_triggered"] is False
     assert r2["followup_debounced"] is True
@@ -451,3 +457,43 @@ async def test_keep_mcp_attach_followup_debounce_and_create_dedup() -> None:
     assert fp_dedup["ok"] is True
     assert fp_dedup["deduplicated"] is True
     assert fp_dedup["incident_id"] == "inc-1"
+    # Verify /incidents queries request newest-first sorting
+    inc_list_paths = [p for m, p, _ in client.calls if m == "GET" and p.startswith("/incidents?")]
+    assert inc_list_paths and all("sorting=-creation_time" in p for p in inc_list_paths)
+
+    # 7. Attaching an already-linked fingerprint does NOT trigger a redundant follow-up
+    now[0] += 30.0
+    before_wh = len(webhooks)
+    r_already = await _call(mcp, "keep_attach_alerts_to_incident", {"incident_id": "inc-1", "alert_fingerprints": ["fp-ws01"]})
+    assert r_already["followup_triggered"] is False
+    assert len(webhooks) == before_wh
+
+    # 8. Creating a brand-new Incident seeds cooldown so an immediate follow-up attach 3s later is debounced
+    now[0] += 30.0
+    created_new = await _call(
+        mcp,
+        "keep_create_incident",
+        {"name": "Fresh Campaign", "description": "Stage 1", "severity": "high", "alert_fingerprints": ["fp-dc01"]},
+    )
+    assert created_new["incident_id"] == "inc-new"
+    now[0] += 3.0
+    # inc-new has fp-ws01 in FakeKeepClient, so attach a distinct fp-dc01 -> must be debounced by creation cooldown!
+    r_burst = await _call(mcp, "keep_attach_alerts_to_incident", {"incident_id": "inc-new", "alert_fingerprints": ["fp-dc01"]})
+    assert r_burst["followup_triggered"] is False
+    assert r_burst["followup_debounced"] is True
+
+    # 9. Failed followup_callback does NOT consume cooldown
+    fail_now = [2000.0]
+    fail_calls = 0
+
+    def _flaky_cb(payload: dict[str, Any]) -> bool:
+        nonlocal fail_calls
+        fail_calls += 1
+        return fail_calls > 1
+
+    mcp2 = build_keep_mcp_server(FakeKeepClient(), followup_callback=_flaky_cb, clock=lambda: fail_now[0])
+    f1 = await _call(mcp2, "keep_attach_alerts_to_incident", {"incident_id": "inc-1", "alert_fingerprints": ["fp-dc01"]})
+    assert f1["followup_triggered"] is False and f1["followup_debounced"] is False
+    fail_now[0] += 2.0
+    f2 = await _call(mcp2, "keep_attach_alerts_to_incident", {"incident_id": "inc-1", "alert_fingerprints": ["fp-dc01"]})
+    assert f2["followup_triggered"] is True and f2["followup_debounced"] is False

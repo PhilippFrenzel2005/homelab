@@ -6,6 +6,7 @@ import html
 import json
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -254,6 +255,9 @@ def summarize_alert(alert: dict[str, Any], include_note: bool = False) -> dict[s
         "source_ip": alert.get("source_ip") or "",
         "dest_ip": alert.get("dest_ip") or "",
         "user": alert.get("user") or "",
+        "domain": alert.get("domain") or "",
+        "ioc_url": alert.get("ioc_url") or "",
+        "file_hash": alert.get("file_hash") or "",
         "mitre_tactic": alert.get("mitre_tactic") or "",
         "mitre_technique": alert.get("mitre_technique") or "",
         "lastReceived": alert.get("lastReceived") or "",
@@ -327,16 +331,30 @@ def build_keep_mcp_server(
     keep = client or KeepClient()
     dispatch_followup = followup_callback or _default_followup_webhook
     last_followup_by_incident: dict[str, float] = {}
+    state_lock = threading.Lock()
+
+    def _linked_fingerprints(iid: str) -> set[str]:
+        try:
+            enc_id = urllib.parse.quote(str(iid), safe="")
+            linked_raw = keep.request("GET", f"/incidents/{enc_id}/alerts?limit=100&offset=0")
+            linked_items = linked_raw.get("items", linked_raw) if isinstance(linked_raw, dict) else linked_raw
+            return {
+                str(a.get("fingerprint") or a.get("id") or "").strip()
+                for a in (linked_items if isinstance(linked_items, list) else [])
+                if isinstance(a, dict)
+            }
+        except (RuntimeError, ValueError, TypeError):
+            return set()
 
     def _trigger_followup(iid: str, fps: list[str], *, enabled: bool) -> tuple[bool, bool]:
         """Return (triggered, debounced) enforcing FOLLOWUP_COOLDOWN_SECONDS per Incident."""
         if not enabled or not iid or not fps:
             return False, False
-        now_ts = float(clock())
-        prev = last_followup_by_incident.get(iid)
-        if prev is not None and (now_ts - prev) < FOLLOWUP_COOLDOWN_SECONDS:
-            return False, True
-        last_followup_by_incident[iid] = now_ts
+        with state_lock:
+            now_ts = float(clock())
+            prev = last_followup_by_incident.get(iid)
+            if prev is not None and (now_ts - prev) < FOLLOWUP_COOLDOWN_SECONDS:
+                return False, True
         ok = bool(
             dispatch_followup(
                 {
@@ -346,6 +364,9 @@ def build_keep_mcp_server(
                 }
             )
         )
+        if ok:
+            with state_lock:
+                last_followup_by_incident[iid] = float(clock())
         return ok, False
 
     mcp = MCPServer(
@@ -605,9 +626,9 @@ def build_keep_mcp_server(
 
     @mcp.tool()
     def keep_list_incidents(limit: int = 20) -> str:
-        """List grouped Incidents in Keep."""
+        """List grouped Incidents in Keep (newest first)."""
         limit = max(1, min(int(limit), 50))
-        data = keep.request("GET", f"/incidents?limit={limit}&offset=0")
+        data = keep.request("GET", f"/incidents?limit={limit}&offset=0&sorting=-creation_time")
         items = data.get("items", data) if isinstance(data, dict) else data
         if not isinstance(items, list):
             items = []
@@ -647,51 +668,69 @@ def build_keep_mcp_server(
         fps = [str(f).strip() for f in (alert_fingerprints or []) if str(f).strip()]
 
         # Dedup guard against racing bursts creating duplicate open Incidents
-        try:
-            existing_raw = keep.request("GET", "/incidents?limit=50&offset=0")
-            existing_items = existing_raw.get("items", existing_raw) if isinstance(existing_raw, dict) else existing_raw
-        except (RuntimeError, ValueError, TypeError):
-            existing_items = []
+        with state_lock:
+            try:
+                existing_raw = keep.request("GET", "/incidents?limit=50&offset=0&sorting=-creation_time")
+                existing_items = existing_raw.get("items", existing_raw) if isinstance(existing_raw, dict) else existing_raw
+            except (RuntimeError, ValueError, TypeError):
+                existing_items = []
 
-        open_statuses = {"firing", "acknowledged"}
-        name_l = clean_name.lower()
-        fp_set = set(fps)
-        dedup_match: dict[str, Any] | None = None
-        for cand in existing_items if isinstance(existing_items, list) else []:
-            if not isinstance(cand, dict):
-                continue
-            if str(cand.get("status") or "").lower() not in open_statuses:
-                continue
-            cand_name = str(cand.get("user_generated_name") or cand.get("ai_generated_name") or "").strip().lower()
-            if cand_name == name_l:
-                dedup_match = cand
-                break
-            if fp_set and cand.get("id"):
-                try:
-                    enc_cand = urllib.parse.quote(str(cand["id"]), safe="")
-                    linked_raw = keep.request("GET", f"/incidents/{enc_cand}/alerts?limit=50&offset=0")
-                    linked_items = linked_raw.get("items", linked_raw) if isinstance(linked_raw, dict) else linked_raw
-                    linked_fps = {
-                        str(a.get("fingerprint") or a.get("id") or "").strip()
-                        for a in (linked_items if isinstance(linked_items, list) else [])
-                        if isinstance(a, dict)
-                    }
+            open_statuses = {"firing", "acknowledged"}
+            name_l = clean_name.lower()
+            fp_set = set(fps)
+            dedup_match: dict[str, Any] | None = None
+            dedup_existing_fps: set[str] = set()
+            for cand in existing_items if isinstance(existing_items, list) else []:
+                if not isinstance(cand, dict):
+                    continue
+                if str(cand.get("status") or "").lower() not in open_statuses:
+                    continue
+                cand_name = str(cand.get("user_generated_name") or cand.get("ai_generated_name") or "").strip().lower()
+                if cand_name == name_l:
+                    dedup_match = cand
+                    if cand.get("id"):
+                        dedup_existing_fps = _linked_fingerprints(str(cand["id"]))
+                    break
+                if fp_set and cand.get("id"):
+                    linked_fps = _linked_fingerprints(str(cand["id"]))
                     if fp_set & linked_fps:
                         dedup_match = cand
+                        dedup_existing_fps = linked_fps
                         break
-                except (RuntimeError, ValueError, TypeError):
-                    linked_fps = set()
 
-        if dedup_match and dedup_match.get("id"):
-            existing_id = str(dedup_match["id"])
-            attached: list[str] = []
-            followup_triggered = False
-            followup_debounced = False
-            if fps:
-                enc_existing = urllib.parse.quote(existing_id, safe="")
-                keep.request("POST", f"/incidents/{enc_existing}/alerts", fps)
-                attached = fps
-                followup_triggered, followup_debounced = _trigger_followup(existing_id, fps, enabled=True)
+            if dedup_match and dedup_match.get("id"):
+                existing_id = str(dedup_match["id"])
+                new_fps = [f for f in fps if f not in dedup_existing_fps]
+                attached: list[str] = []
+                if fps:
+                    enc_existing = urllib.parse.quote(existing_id, safe="")
+                    keep.request("POST", f"/incidents/{enc_existing}/alerts", fps)
+                    attached = fps
+                dedup_result = (existing_id, dedup_match, attached, new_fps)
+            else:
+                inc = keep.request(
+                    "POST",
+                    "/incidents",
+                    {
+                        "user_generated_name": clean_name,
+                        "user_summary": (description or "").strip(),
+                        "severity": sev,
+                        "status": "firing",
+                    },
+                )
+                inc_id = inc.get("id") if isinstance(inc, dict) else None
+                attached = []
+                if inc_id:
+                    last_followup_by_incident[str(inc_id)] = float(clock())
+                    if fps:
+                        enc_new = urllib.parse.quote(str(inc_id), safe="")
+                        keep.request("POST", f"/incidents/{enc_new}/alerts", fps)
+                        attached = fps
+                dedup_result = None
+
+        if dedup_result is not None:
+            existing_id, dedup_match, attached, new_fps = dedup_result
+            followup_triggered, followup_debounced = _trigger_followup(existing_id, new_fps, enabled=bool(new_fps))
             return json.dumps(
                 {
                     "ok": True,
@@ -706,22 +745,6 @@ def build_keep_mcp_server(
                 },
                 indent=2,
             )
-
-        inc = keep.request(
-            "POST",
-            "/incidents",
-            {
-                "user_generated_name": clean_name,
-                "user_summary": (description or "").strip(),
-                "severity": sev,
-                "status": "firing",
-            },
-        )
-        inc_id = inc.get("id") if isinstance(inc, dict) else None
-        attached = []
-        if inc_id and fps:
-            keep.request("POST", f"/incidents/{inc_id}/alerts", fps)
-            attached = fps
 
         return json.dumps(
             {
@@ -788,13 +811,20 @@ def build_keep_mcp_server(
         if not iid or not fps:
             return json.dumps({"error": "incident_id and non-empty alert_fingerprints are required"})
         enc = urllib.parse.quote(iid, safe="")
+        existing_fps = _linked_fingerprints(iid)
+        new_fps = [f for f in fps if f not in existing_fps]
         res = keep.request("POST", f"/incidents/{enc}/alerts", fps)
-        followup_triggered, followup_debounced = _trigger_followup(iid, fps, enabled=bool(trigger_investigation))
+        followup_triggered, followup_debounced = _trigger_followup(
+            iid,
+            new_fps,
+            enabled=bool(trigger_investigation) and bool(new_fps),
+        )
         return json.dumps(
             {
                 "ok": True,
                 "incident_id": iid,
                 "attached_fingerprints": fps,
+                "new_fingerprints": new_fps,
                 "followup_triggered": followup_triggered,
                 "followup_debounced": followup_debounced,
                 "url": f"{DEFAULT_KEEP_PUBLIC_URL}/incidents/{iid}",

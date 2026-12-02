@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import urllib.parse
 from typing import Any
 
 import pytest
@@ -503,6 +504,7 @@ async def test_elastic_and_kibana_tools() -> None:
     assert act["total_docs"] == 42
     assert act["top_processes"][0] == {"key": "powershell.exe", "count": 12}
     assert act["ui_url"].startswith("https://elastic.frenzel.lol/app/discover#/")
+    assert "host.name:win-ws01*" in urllib.parse.unquote(act["ui_url"])
     # Verify resilient bool.should host matching (exact + short prefix + wildcard)
     act_query = client.es_calls[1][2]["query"]["bool"]["filter"]
     should_block = next(f["bool"]["should"] for f in act_query if "bool" in f and "should" in f["bool"])
@@ -635,7 +637,7 @@ async def test_opencti_tools() -> None:
     aps = await _call(mcp, "opencti_search_attack_patterns", {"search": "T1021.006"})
     assert aps["count"] == 1
     assert aps["attack_patterns"][0]["x_mitre_id"] == "T1021.006"
-    assert aps["attack_patterns"][0]["ui_url"] == "https://cti.frenzel.lol/dashboard/arsenal/attack_patterns/ap-1021"
+    assert aps["attack_patterns"][0]["ui_url"] == "https://cti.frenzel.lol/dashboard/techniques/attack_patterns/ap-1021"
     assert aps["ui_url"].startswith("https://cti.frenzel.lol/dashboard/search/knowledge/")
 
     created = await _call(

@@ -79,6 +79,15 @@ def _kibana_discover_url(
     )
 
 
+def _kql_host_predicate(host: str) -> str:
+    """Build a KQL host predicate matching both FQDN and short hostnames in logs-*."""
+    host_clean = (host or "").strip()
+    short_host = host_clean.lower().split(".", 1)[0]
+    if short_host and short_host != host_clean.lower() and not re.fullmatch(r"(?:\d{1,3}\.){3}\d{1,3}", host_clean):
+        return f'(host.name:"{host_clean}" or host.name:{short_host}*)'
+    return f'host.name:"{host_clean}"'
+
+
 def _host_filter_clause(host: str) -> dict[str, Any]:
     """Match exact host.name, short lowercase prefix, and wildcard host.name in Elasticsearch."""
     host_clean = (host or "").strip()
@@ -389,9 +398,9 @@ def build_elastic_mcp(client: ElasticKibanaClient | None = None) -> MCPServer:
         hits = [_compact_log_hit(h) for h in (hits_obj.get("hits") or []) if isinstance(h, dict)]
         kql_parts: list[str] = []
         if host and host.strip():
-            kql_parts.append(f'host.name:"{host.strip()}"')
+            kql_parts.append(_kql_host_predicate(host.strip()))
         if query and query.strip() and query.strip() != "*":
-            kql_parts.append(query.strip())
+            kql_parts.append(f"({query.strip()})" if kql_parts else query.strip())
         discover_url = _kibana_discover_url(" AND ".join(kql_parts) if kql_parts else "*", minutes=minutes)
         return json.dumps(
             {
@@ -448,7 +457,7 @@ def build_elastic_mcp(client: ElasticKibanaClient | None = None) -> MCPServer:
                 "host": host_clean,
                 "minutes": minutes,
                 "total_docs": total,
-                "ui_url": _kibana_discover_url(f'host.name:"{host_clean}"', minutes=minutes),
+                "ui_url": _kibana_discover_url(_kql_host_predicate(host_clean), minutes=minutes),
                 "top_event_datasets": _buckets("datasets"),
                 "top_processes": _buckets("processes"),
                 "top_event_actions": _buckets("actions"),
@@ -1290,12 +1299,12 @@ def build_opencti_mcp(client: OpenCTIClient | None = None) -> MCPServer:
                 item = dict(node)
                 item["description"] = _truncate(item.get("description"), 300)
                 if item.get("id"):
-                    item["ui_url"] = f"{DEFAULT_OPENCTI_PUBLIC_URL}/dashboard/arsenal/attack_patterns/{item['id']}"
+                    item["ui_url"] = f"{DEFAULT_OPENCTI_PUBLIC_URL}/dashboard/techniques/attack_patterns/{item['id']}"
                 items.append(item)
         search_url = (
             f"{DEFAULT_OPENCTI_PUBLIC_URL}/dashboard/search/knowledge/{urllib.parse.quote(s_clean, safe='')}"
             if s_clean
-            else f"{DEFAULT_OPENCTI_PUBLIC_URL}/dashboard/arsenal/attack_patterns"
+            else f"{DEFAULT_OPENCTI_PUBLIC_URL}/dashboard/techniques/attack_patterns"
         )
         return json.dumps({"search": search, "count": len(items), "ui_url": search_url, "attack_patterns": items}, indent=2)
 

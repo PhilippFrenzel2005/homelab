@@ -165,7 +165,7 @@ All public base URLs are configurable via environment variables with defaults ma
    - `opencti_search_observables`: include per-item `ui_url` = `https://cti.frenzel.lol/dashboard/observations/observables/<id>` plus search-level `ui_url` = `https://cti.frenzel.lol/dashboard/search/knowledge/<urlencode(search)>`.
    - `opencti_search_indicators`: include per-item `ui_url` = `https://cti.frenzel.lol/dashboard/observations/indicators/<id>` plus search-level `ui_url`.
    - `opencti_search_reports`: include per-item `ui_url` = `https://cti.frenzel.lol/dashboard/analyses/reports/<id>` plus search-level `ui_url`.
-   - **Builder Call — New `opencti_search_attack_patterns(search, limit=15)` tool:** queries OpenCTI `attackPatterns` (matching MITRE ID like `T1021.006` or technique name) and returns per-item `ui_url` = `https://cti.frenzel.lol/dashboard/arsenal/attack_patterns/<id>` so `08` can link directly to MITRE ATT&CK pages in OpenCTI.
+   - **Builder Call — New `opencti_search_attack_patterns(search, limit=15)` tool:** queries OpenCTI `attackPatterns` (matching MITRE ID like `T1021.006` or technique name) and returns per-item `ui_url` = `https://cti.frenzel.lol/dashboard/techniques/attack_patterns/<id>` so `08` can link directly to MITRE ATT&CK pages in OpenCTI.
    - `opencti_create_observable`: remains available in `/opencti/mcp` for ad-hoc interactive chat (`05`), with `ui_url` added, but `08` is explicitly instructed to use OpenCTI strictly **read-only**.
 
 5. **`/soc/mcp` ([mcp_soc.py](file:///root/homelab/home-soc/packages/homelab_soc/mcp_soc.py)):**
