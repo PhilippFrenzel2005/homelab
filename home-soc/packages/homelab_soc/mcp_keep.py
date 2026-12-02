@@ -7,6 +7,7 @@ import os
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import UTC, datetime
 from typing import Any
 
 import uvicorn
@@ -457,6 +458,234 @@ def build_keep_mcp_server(client: KeepClient | None = None) -> MCPServer:
                 "severity": sev,
                 "attached_fingerprints": attached,
                 "url": f"{DEFAULT_KEEP_PUBLIC_URL}/incidents/{inc_id}" if inc_id else f"{DEFAULT_KEEP_PUBLIC_URL}/incidents",
+            },
+            indent=2,
+        )
+
+    @mcp.tool()
+    def keep_get_incident(incident_id: str) -> str:
+        """Fetch full details of a Keep Incident plus all linked alerts and enrichments."""
+        iid = (incident_id or "").strip()
+        if not iid:
+            return json.dumps({"error": "incident_id is required"})
+        enc = urllib.parse.quote(iid, safe="")
+        inc = keep.request("GET", f"/incidents/{enc}")
+        if not isinstance(inc, dict):
+            return json.dumps({"error": f"Incident '{iid}' not found"})
+
+        linked_raw = keep.request("GET", f"/incidents/{enc}/alerts?limit=50&offset=0")
+        alert_items = linked_raw.get("items", linked_raw) if isinstance(linked_raw, dict) else linked_raw
+        linked_alerts = [
+            summarize_alert(a, include_note=True)
+            for a in (alert_items if isinstance(alert_items, list) else [])
+            if isinstance(a, dict)
+        ]
+
+        return json.dumps(
+            {
+                "id": inc.get("id"),
+                "name": inc.get("user_generated_name") or inc.get("ai_generated_name") or "",
+                "status": inc.get("status"),
+                "severity": inc.get("severity"),
+                "alerts_count": inc.get("alerts_count") or len(linked_alerts),
+                "user_summary": inc.get("user_summary") or "",
+                "generated_summary": inc.get("generated_summary") or "",
+                "enrichments": inc.get("enrichments") or {},
+                "creation_time": inc.get("creation_time"),
+                "url": f"{DEFAULT_KEEP_PUBLIC_URL}/incidents/{inc.get('id') or iid}",
+                "alerts": linked_alerts,
+            },
+            indent=2,
+        )
+
+    @mcp.tool()
+    def keep_attach_alerts_to_incident(incident_id: str, alert_fingerprints: list[str]) -> str:
+        """Attach one or more alert fingerprints to an existing Keep Incident."""
+        iid = (incident_id or "").strip()
+        fps = [str(f).strip() for f in (alert_fingerprints or []) if str(f).strip()]
+        if not iid or not fps:
+            return json.dumps({"error": "incident_id and non-empty alert_fingerprints are required"})
+        enc = urllib.parse.quote(iid, safe="")
+        res = keep.request("POST", f"/incidents/{enc}/alerts", fps)
+        return json.dumps(
+            {
+                "ok": True,
+                "incident_id": iid,
+                "attached_fingerprints": fps,
+                "url": f"{DEFAULT_KEEP_PUBLIC_URL}/incidents/{iid}",
+                "response": res,
+            },
+            indent=2,
+        )
+
+    @mcp.tool()
+    def keep_update_incident(
+        incident_id: str,
+        name: str | None = None,
+        summary: str | None = None,
+        severity: str | None = None,
+    ) -> str:
+        """Update an existing Keep Incident's title, executive summary (user_summary), or severity."""
+        iid = (incident_id or "").strip()
+        if not iid:
+            return json.dumps({"error": "incident_id is required"})
+        enc = urllib.parse.quote(iid, safe="")
+        current = keep.request("GET", f"/incidents/{enc}")
+        if not isinstance(current, dict):
+            return json.dumps({"error": f"Incident '{iid}' not found"})
+
+        new_name = (name or "").strip() or current.get("user_generated_name") or current.get("ai_generated_name") or "SOC Incident"
+        new_summary = summary.strip() if summary is not None else (current.get("user_summary") or "")
+        new_sev = (severity or "").strip().lower()
+        if new_sev not in VALID_SEVERITIES:
+            new_sev = str(current.get("severity") or "high").lower()
+            if new_sev not in VALID_SEVERITIES:
+                new_sev = "high"
+
+        res = keep.request(
+            "PUT",
+            f"/incidents/{enc}",
+            {
+                "user_generated_name": new_name,
+                "user_summary": new_summary,
+            },
+        )
+        if severity and (severity or "").strip().lower() in VALID_SEVERITIES:
+            keep.request(
+                "POST",
+                f"/incidents/{enc}/severity",
+                {"severity": new_sev},
+            )
+        return json.dumps(
+            {
+                "ok": True,
+                "incident_id": iid,
+                "name": new_name,
+                "severity": new_sev,
+                "summary_length": len(new_summary),
+                "url": f"{DEFAULT_KEEP_PUBLIC_URL}/incidents/{iid}",
+                "response": res,
+            },
+            indent=2,
+        )
+
+    @mcp.tool()
+    def keep_add_incident_report(
+        incident_id: str,
+        report_markdown: str,
+        executive_summary: str | None = None,
+        verdict: str | None = None,
+        confidence: str | None = None,
+        recommended_action: str | None = None,
+        blast_radius: str | None = None,
+        mitre_techniques: str | None = None,
+        affected_hosts: str | None = None,
+    ) -> str:
+        """Publish an AI Investigation Report onto a Keep Incident.
+
+        Writes the full Markdown report into the Incident Activity/Comments timeline, updates the
+        Incident Overview summary (user_summary), and enriches structured AI verdict fields.
+        """
+        iid = (incident_id or "").strip()
+        body_md = (report_markdown or "").strip()
+        if not iid or not body_md:
+            return json.dumps({"error": "incident_id and report_markdown are required"})
+        enc = urllib.parse.quote(iid, safe="")
+        current = keep.request("GET", f"/incidents/{enc}")
+        if not isinstance(current, dict):
+            return json.dumps({"error": f"Incident '{iid}' not found"})
+
+        cur_status = str(current.get("status") or "firing").lower()
+        if cur_status not in VALID_STATUSES:
+            cur_status = "firing"
+
+        # 1. Post full Markdown report to Incident Activity/Comments
+        comment_res = keep.request(
+            "POST",
+            f"/incidents/{enc}/comment",
+            {"status": cur_status, "comment": body_md},
+        )
+
+        # 2. Update Incident Overview summary (user_summary) so key findings appear immediately at top of page
+        summary_text = (executive_summary or "").strip()
+        if not summary_text:
+            first_lines = [ln.strip() for ln in body_md.splitlines() if ln.strip()][:5]
+            summary_text = " ".join(first_lines)[:800]
+        if verdict:
+            badge = f"[{verdict.strip().upper()}" + (f" · {confidence.strip()}" if confidence else "") + "] "
+            if not summary_text.startswith("["):
+                summary_text = badge + summary_text
+
+        cur_name = current.get("user_generated_name") or current.get("ai_generated_name") or "SOC Incident"
+        keep.request(
+            "PUT",
+            f"/incidents/{enc}",
+            {
+                "user_generated_name": cur_name,
+                "user_summary": summary_text[:4000],
+            },
+        )
+
+        # 3. Enrich structured metadata fields on the Incident
+        enrich_fields: dict[str, str] = {
+            "report_generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        for k, v in (
+            ("ai_verdict", verdict),
+            ("ai_confidence", confidence),
+            ("recommended_action", recommended_action),
+            ("blast_radius", blast_radius),
+            ("mitre_techniques", mitre_techniques),
+            ("affected_hosts", affected_hosts),
+        ):
+            if v is not None and str(v).strip():
+                enrich_fields[k] = str(v).strip()
+
+        enrich_res = keep.request(
+            "POST",
+            f"/incidents/{enc}/enrich",
+            {"enrichments": enrich_fields, "force": True},
+        )
+
+        return json.dumps(
+            {
+                "ok": True,
+                "incident_id": iid,
+                "url": f"{DEFAULT_KEEP_PUBLIC_URL}/incidents/{iid}",
+                "report_length": len(body_md),
+                "summary_updated": True,
+                "enriched_keys": sorted(enrich_fields.keys()),
+                "comment_response": comment_res,
+                "enrich_response": enrich_res,
+            },
+            indent=2,
+        )
+
+    @mcp.tool()
+    def keep_update_incident_status(
+        incident_id: str,
+        status: str,
+        comment: str | None = None,
+    ) -> str:
+        """Update a Keep Incident's status (firing, acknowledged, resolved) with an optional comment."""
+        iid = (incident_id or "").strip()
+        st = (status or "").strip().lower()
+        if not iid:
+            return json.dumps({"error": "incident_id is required"})
+        if st not in VALID_STATUSES:
+            return json.dumps({"error": f"Invalid status '{st}'. Allowed: {sorted(VALID_STATUSES)}"})
+        enc = urllib.parse.quote(iid, safe="")
+        payload: dict[str, Any] = {"status": st}
+        if comment and comment.strip():
+            payload["comment"] = comment.strip()
+        res = keep.request("POST", f"/incidents/{enc}/status", payload)
+        return json.dumps(
+            {
+                "ok": True,
+                "incident_id": iid,
+                "status": st,
+                "url": f"{DEFAULT_KEEP_PUBLIC_URL}/incidents/{iid}",
+                "response": res,
             },
             indent=2,
         )

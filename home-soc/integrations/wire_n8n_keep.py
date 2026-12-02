@@ -16,11 +16,15 @@ n8n Workflows managed:
   3. 02 - Daily YARA & IOC Threat Hunt -> Keep         (/webhook/soc-yara-hunt)
   4. 04 - Sync Alert Status to Kibana Elastic          (/webhook/soc-elastic-ack)
   5. 05 - SOC AI Agent (MCP: Full SOC Suite)           (Chat trigger + 9 SOC MCP endpoints)
+  6. 07 - AI Incident Correlator -> Keep               (/webhook/soc-ai-correlate)
+  7. 08 - AI Incident Investigator -> Keep             (/webhook/soc-ai-investigate)
 
 Native Keep Workflows registered via Keep API:
   1. n8n-sync-status-to-elastic   (alert only_on_change=[status] + manual)
   2. n8n-elastic-host-context     (manual)
   3. n8n-contain-host             (manual)
+  4. n8n-ai-correlate-incident    (manual)
+  5. n8n-ai-investigate-incident  (incident events=[created] + manual)
 """
 
 from __future__ import annotations
@@ -67,6 +71,19 @@ SOC_MCP_ENDPOINTS: tuple[tuple[str, str], ...] = (
     ("MCP: CAPEv2 (/cape/mcp)", "/cape/mcp"),
     ("MCP: Caldera (/caldera/mcp)", "/caldera/mcp"),
     ("MCP: VECTR (/vectr/mcp)", "/vectr/mcp"),
+)
+
+CORRELATOR_MCP_ENDPOINTS: tuple[tuple[str, str], ...] = (
+    ("MCP: Keep Alerts (/keep/mcp)", "/keep/mcp"),
+    ("MCP: Elastic SIEM (/elastic/mcp)", "/elastic/mcp"),
+)
+
+INVESTIGATOR_MCP_ENDPOINTS: tuple[tuple[str, str], ...] = (
+    ("MCP: Keep Alerts (/keep/mcp)", "/keep/mcp"),
+    ("MCP: Elastic SIEM (/elastic/mcp)", "/elastic/mcp"),
+    ("MCP: Arkime PCAP (/arkime/mcp)", "/arkime/mcp"),
+    ("MCP: BloodHound AD (/bloodhound/mcp)", "/bloodhound/mcp"),
+    ("MCP: Homelab SOC (/soc/mcp)", "/soc/mcp"),
 )
 
 LEGACY_N8N_WORKFLOW_NAMES: tuple[str, ...] = (
@@ -717,6 +734,31 @@ def _openrouter_lm_node(name: str, openrouter_cred_id: str, model_id: str, pos: 
     }
 
 
+def _mcp_tool_node(
+    name: str,
+    endpoint_url: str,
+    mcp_bearer_cred_id: str,
+    pos: list[int],
+) -> dict[str, Any]:
+    return {
+        "name": name,
+        "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
+        "typeVersion": 1.2,
+        "position": pos,
+        "parameters": {
+            "endpointUrl": endpoint_url,
+            "serverTransport": "httpStreamable",
+            "authentication": "bearerAuth",
+        },
+        "credentials": {
+            "httpBearerAuth": {
+                "id": mcp_bearer_cred_id,
+                "name": MCP_BEARER_CRED_NAME,
+            }
+        },
+    }
+
+
 def _js_keep_helpers(keep_url: str, keep_api_key: str) -> str:
     """Return reusable JS helpers for Keep REST API calls inside n8n Code nodes."""
     url_lit = json.dumps(keep_url.rstrip("/"))
@@ -798,12 +840,14 @@ const appendKeepNote = async (fingerprint, newSectionMd) => {
 def build_wf_elastic_alert_intake(
     keep_url: str = KEEP_INTERNAL_URL,
     keep_api_key: str = KEEP_API_KEY,
+    n8n_internal_url: str = N8N_INTERNAL_URL,
 ) -> dict[str, Any]:
-    """Build Workflow 01: Elastic Security Alert Intake -> Keep."""
+    """Build Workflow 01: Elastic Security Alert Intake -> Keep (with async AI Incident Correlator)."""
     helpers = _js_keep_helpers(keep_url, keep_api_key)
+    n8n_url_lit = json.dumps(n8n_internal_url.rstrip("/"))
     intake_code = (
         helpers
-        + "\n\n"
+        + f"\nconst N8N_INTERNAL_URL = {n8n_url_lit};\n\n"
         + r"""
 const body = $input.first().json.body || $input.first().json || {};
 const nowIso = new Date().toISOString();
@@ -927,6 +971,36 @@ const keepPayload = {
 
 const keepResp = await keepReq('POST', 'alerts/event', keepPayload);
 
+let aiCorrelateTriggered = false;
+if (!body.skip_ai_correlate) {
+  try {
+    await this.helpers.httpRequest({
+      method: 'POST',
+      url: `${N8N_INTERNAL_URL}/webhook/soc-ai-correlate`,
+      body: {
+        fingerprint,
+        elastic_alert_id: alertId,
+        name: alertName,
+        rule_name: ruleName,
+        severity: keepSeverity,
+        host: hostName,
+        source_ip: srcIp,
+        dest_ip: dstIp,
+        user: userName,
+        mitre_tactic: mitreTactics.join(', '),
+        mitre_technique: mitreTechniques.join(', '),
+        description: conciseDesc,
+        detected_at: detectedAt,
+      },
+      json: true,
+      timeout: 5000,
+    });
+    aiCorrelateTriggered = true;
+  } catch (_) {
+    aiCorrelateTriggered = false;
+  }
+}
+
 return [{
   json: {
     ok: true,
@@ -950,6 +1024,7 @@ return [{
     description: conciseDesc,
     message: message.slice(0, 2000),
     detected_at: detectedAt,
+    ai_correlate_triggered: aiCorrelateTriggered,
     keep_response: keepResp,
   },
 }];
@@ -1255,11 +1330,71 @@ try {
         message: `Safe lab containment recorded for ${hostName}`,
       };
     }
+  } else if (action === 'ai_correlate') {
+    const corrPayload = {
+      fingerprint,
+      name: alertName,
+      host: hostName,
+      source_ip: String(body.source_ip || (existingAlert && existingAlert.source_ip) || '').trim(),
+      dest_ip: String(body.dest_ip || (existingAlert && existingAlert.dest_ip) || '').trim(),
+      user: String(body.user || (existingAlert && existingAlert.user) || '').trim(),
+      severity: String(body.severity || (existingAlert && existingAlert.severity) || 'high').trim(),
+      mitre_technique: String(body.mitre_technique || (existingAlert && existingAlert.mitre_technique) || '').trim(),
+      description: String(body.description || (existingAlert && existingAlert.description) || '').trim(),
+      detected_at: String(body.detected_at || (existingAlert && existingAlert.lastReceived) || nowIso).trim(),
+    };
+    const corrResp = await this.helpers.httpRequest({
+      method: 'POST',
+      url: `${N8N_INTERNAL_URL}/webhook/soc-ai-correlate`,
+      body: corrPayload,
+      json: true,
+      timeout: 8000,
+    });
+    result = {
+      ok: true,
+      action: 'ai_correlate',
+      queued: true,
+      fingerprint,
+      host: hostName,
+      correlate_response: corrResp,
+    };
+  } else if (action === 'ai_investigate') {
+    const incidentId = String(body.incident_id || body.id || '').trim();
+    const incidentName = String(body.incident_name || body.user_generated_name || body.name || '').trim();
+    if (!incidentId) {
+      result = {
+        ok: false,
+        action: 'ai_investigate',
+        error: 'incident_id is required for ai_investigate',
+      };
+    } else {
+      const invResp = await this.helpers.httpRequest({
+        method: 'POST',
+        url: `${N8N_INTERNAL_URL}/webhook/soc-ai-investigate`,
+        body: {
+          incident_id: incidentId,
+          incident_name: incidentName,
+          severity: String(body.severity || 'high').trim(),
+          status: String(body.status || 'firing').trim(),
+          alerts_count: body.alerts_count ?? null,
+        },
+        json: true,
+        timeout: 8000,
+      });
+      result = {
+        ok: true,
+        action: 'ai_investigate',
+        queued: true,
+        incident_id: incidentId,
+        incident_name: incidentName,
+        investigate_response: invResp,
+      };
+    }
   } else {
     result = {
       ok: false,
       action: action || 'missing',
-      error: `Unsupported action '${action}'. Supported: sync_elastic, elastic_host_context, contain_host`,
+      error: `Unsupported action '${action}'. Supported: sync_elastic, elastic_host_context, contain_host, ai_correlate, ai_investigate`,
     };
   }
 } catch (err) {
@@ -1331,12 +1466,14 @@ return [{ json: result }];
 def build_wf_yara_hunt(
     keep_url: str = KEEP_INTERNAL_URL,
     keep_api_key: str = KEEP_API_KEY,
+    n8n_internal_url: str = N8N_INTERNAL_URL,
 ) -> dict[str, Any]:
     """Build Workflow 02: Daily YARA & IOC Threat Hunt -> Keep."""
     helpers = _js_keep_helpers(keep_url, keep_api_key)
+    n8n_url_lit = json.dumps(n8n_internal_url.rstrip("/"))
     hunt_code = (
         helpers
-        + "\n\n"
+        + f"\nconst N8N_INTERNAL_URL = {n8n_url_lit};\n\n"
         + r"""
 const body = $input.first().json.body || $input.first().json || {};
 const yaraHits = Array.isArray(body.yara_hits) ? body.yara_hits : [];
@@ -1396,6 +1533,29 @@ const keepPayload = {
 
 const keepResp = await keepReq('POST', 'alerts/event', keepPayload);
 
+let aiCorrelateTriggered = false;
+if (!body.skip_ai_correlate) {
+  try {
+    await this.helpers.httpRequest({
+      method: 'POST',
+      url: `${N8N_INTERNAL_URL}/webhook/soc-ai-correlate`,
+      body: {
+        fingerprint,
+        name: summary,
+        severity,
+        host: primaryHost,
+        description,
+        detected_at: ts,
+      },
+      json: true,
+      timeout: 5000,
+    });
+    aiCorrelateTriggered = true;
+  } catch (_) {
+    aiCorrelateTriggered = false;
+  }
+}
+
 return [{
   json: {
     ok: true,
@@ -1404,6 +1564,7 @@ return [{
     hits_count: hitsCount,
     severity,
     host: primaryHost,
+    ai_correlate_triggered: aiCorrelateTriggered,
     keep_response: keepResp,
   },
 }];
@@ -1651,31 +1812,375 @@ def build_wf_soc_ai_agent(
             row = idx // 5
             col = idx % 5
             pos = [460 + col * 220, 560 + row * 180]
-            nodes.append(
-                {
-                    "name": tool_name,
-                    "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
-                    "typeVersion": 1.2,
-                    "position": pos,
-                    "parameters": {
-                        "endpointUrl": f"{gateway}{endpoint_path}",
-                        "serverTransport": "httpStreamable",
-                        "authentication": "bearerAuth",
-                    },
-                    "credentials": {
-                        "httpBearerAuth": {
-                            "id": mcp_bearer_cred_id,
-                            "name": MCP_BEARER_CRED_NAME,
-                        }
-                    },
-                }
-            )
+            nodes.append(_mcp_tool_node(tool_name, f"{gateway}{endpoint_path}", mcp_bearer_cred_id, pos))
             connections[tool_name] = {
                 "ai_tool": [[{"node": "SOC AI Agent", "type": "ai_tool", "index": 0}]]
             }
 
     return {
         "name": "05 - SOC AI Agent (MCP: Full SOC Suite)",
+        "settings": {"executionOrder": "v1"},
+        "nodes": nodes,
+        "connections": connections,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Workflow 07: AI Incident Correlator -> Keep (MCP Worker)
+# ---------------------------------------------------------------------------
+
+
+def build_wf_ai_incident_correlator(
+    openrouter_cred_id: str,
+    mcp_bearer_cred_id: str | None = None,
+    model_id: str = DEFAULT_LLM_MODEL,
+    mcp_gateway_base_url: str = MCP_GATEWAY_BASE_URL,
+) -> dict[str, Any]:
+    """Build Workflow 07: Autonomous MCP AI worker that groups alerts into Keep Incidents."""
+    gateway = mcp_gateway_base_url.rstrip("/")
+
+    prep_code = r"""
+const item = $input.first().json || {};
+const body = (item.body && typeof item.body === 'object') ? item.body : item;
+const nowIso = new Date().toISOString();
+
+const fingerprint = String(body.fingerprint || '').trim();
+const alertName = String(body.name || body.rule_name || 'SOC Alert').trim();
+const host = String(body.host || body.host_name || 'unknown-host').trim();
+const sourceIp = String(body.source_ip || '').trim();
+const destIp = String(body.dest_ip || '').trim();
+const user = String(body.user || '').trim();
+const severity = String(body.severity || 'high').trim().toLowerCase();
+const mitreTechnique = String(body.mitre_technique || '').trim();
+const mitreTactic = String(body.mitre_tactic || '').trim();
+const description = String(body.description || body.message || '').trim();
+const detectedAt = String(body.detected_at || body.timestamp || nowIso).trim();
+
+const promptLines = [
+  'A SOC alert requires Incident correlation in Keep:',
+  `- Fingerprint: ${fingerprint || '(not provided — list firing alerts in Keep first)'}`,
+  `- Alert Name: ${alertName}`,
+  `- Severity: ${severity}`,
+  `- Host: ${host}`,
+  sourceIp ? `- Source IP: ${sourceIp}` : '',
+  destIp ? `- Destination IP: ${destIp}` : '',
+  user ? `- User: ${user}` : '',
+  mitreTactic ? `- MITRE Tactic: ${mitreTactic}` : '',
+  mitreTechnique ? `- MITRE Technique: ${mitreTechnique}` : '',
+  `- Detected At: ${detectedAt}`,
+  description ? `- Description: ${description.slice(0, 600)}` : '',
+  '',
+  'Inspect active Keep Incidents and firing alerts via your Keep MCP tools.',
+  'Either attach this alert to the best matching active Keep Incident (`keep_attach_alerts_to_incident`)',
+  'OR create a new grouped Keep Incident (`keep_create_incident`) with a concise title and summary.',
+].filter(Boolean);
+
+return [{
+  json: {
+    ok: true,
+    accepted: true,
+    workflow: '07 - AI Incident Correlator -> Keep',
+    fingerprint,
+    host,
+    severity,
+    agent_prompt: promptLines.join('\n'),
+  },
+}];
+""".strip()
+
+    system_message = (
+        "You are Philipp's autonomous SOC AI Incident Correlator for Keep (https://keep.frenzel.lol).\n"
+        "You have live MCP tool access to:\n"
+        "1) Keep Alerts & Incidents (/keep/mcp): keep_list_incidents, keep_get_incident, keep_list_alerts, "
+        "keep_create_incident, keep_attach_alerts_to_incident, keep_update_incident.\n"
+        "2) Elastic SIEM (/elastic/mcp): optional quick host/process/IP lookup if needed to confirm whether "
+        "two alerts belong to the same attack chain.\n\n"
+        "STRICT CORRELATION PROCEDURE:\n"
+        "1. Always start by calling `keep_list_incidents` AND `keep_list_alerts(status=\"firing\")`.\n"
+        "2. Check if the incoming alert fingerprint is already linked to any active Incident (inspect candidate "
+        "active Incidents with `keep_get_incident`). If already attached, do NOT duplicate it — stop and report "
+        "`already_correlated`.\n"
+        "3. Decide whether to ATTACH or CREATE:\n"
+        "   - ATTACH (`keep_attach_alerts_to_incident`): if an existing active (`firing` or `acknowledged`) "
+        "Incident represents the same attack chain, same compromised host/source IP campaign, or closely related "
+        "lateral-movement TTPs. If the new alert is higher severity, also call `keep_update_incident`.\n"
+        "   - CREATE (`keep_create_incident`): if no existing active Incident matches. Pass a crisp, descriptive "
+        "`name` (e.g. 'WinRM Encoded PowerShell Lateral Movement on win-ws01'), concise initial `description`, "
+        "matching `severity` (critical/high/warning/low/info), and `alert_fingerprints` containing this alert's "
+        "fingerprint PLUS any other currently ungrouped firing alerts belonging to the same attack chain.\n"
+        "4. NEVER leave a firing alert orphaned when correlation runs, and NEVER create duplicate Incidents for "
+        "the same host/campaign.\n"
+        "5. NEVER run containment or modify Tier-0 hosts (win-dc01, daybreak, eclipse).\n"
+        "6. Finish with a concise summary listing: action (`created` / `attached` / `already_correlated`), "
+        "`incident_id`, attached fingerprints, and a 1-sentence rationale."
+    )
+
+    nodes: list[dict[str, Any]] = [
+        {
+            "name": "Correlate Alert Webhook",
+            "type": "n8n-nodes-base.webhook",
+            "typeVersion": 2,
+            "position": [160, 300],
+            "webhookId": "soc-ai-correlate",
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "soc-ai-correlate",
+                "responseMode": "responseNode",
+                "options": {},
+            },
+        },
+        {
+            "name": "Prepare Correlation Prompt",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [400, 300],
+            "parameters": {"jsCode": prep_code},
+        },
+        {
+            "name": "Respond 202 Accepted",
+            "type": "n8n-nodes-base.respondToWebhook",
+            "typeVersion": 1.1,
+            "position": [640, 300],
+            "parameters": {
+                "respondWith": "json",
+                "responseBody": "={{ JSON.stringify({ ok: $json.ok, accepted: $json.accepted, workflow: $json.workflow, fingerprint: $json.fingerprint, host: $json.host }) }}",
+                "options": {"responseCode": 202},
+            },
+        },
+        {
+            "name": "AI Incident Correlator",
+            "type": "@n8n/n8n-nodes-langchain.agent",
+            "typeVersion": 1.7,
+            "position": [920, 300],
+            "parameters": {
+                "promptType": "define",
+                "text": "={{ $json.agent_prompt }}",
+                "options": {
+                    "systemMessage": system_message,
+                    "maxIterations": 10,
+                },
+            },
+        },
+        _openrouter_lm_node(OPENROUTER_CRED_NAME, openrouter_cred_id, model_id, [740, 560]),
+    ]
+
+    connections: dict[str, Any] = {
+        "Correlate Alert Webhook": {
+            "main": [[{"node": "Prepare Correlation Prompt", "type": "main", "index": 0}]]
+        },
+        "Prepare Correlation Prompt": {
+            "main": [[{"node": "Respond 202 Accepted", "type": "main", "index": 0}]]
+        },
+        "Respond 202 Accepted": {
+            "main": [[{"node": "AI Incident Correlator", "type": "main", "index": 0}]]
+        },
+        OPENROUTER_CRED_NAME: {
+            "ai_languageModel": [[{"node": "AI Incident Correlator", "type": "ai_languageModel", "index": 0}]]
+        },
+    }
+
+    if mcp_bearer_cred_id:
+        for idx, (tool_name, endpoint_path) in enumerate(CORRELATOR_MCP_ENDPOINTS):
+            pos = [980 + idx * 240, 560]
+            nodes.append(_mcp_tool_node(tool_name, f"{gateway}{endpoint_path}", mcp_bearer_cred_id, pos))
+            connections[tool_name] = {
+                "ai_tool": [[{"node": "AI Incident Correlator", "type": "ai_tool", "index": 0}]]
+            }
+
+    return {
+        "name": "07 - AI Incident Correlator -> Keep",
+        "settings": {"executionOrder": "v1"},
+        "nodes": nodes,
+        "connections": connections,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Workflow 08: AI Incident Investigator -> Keep (MCP Worker)
+# ---------------------------------------------------------------------------
+
+
+def build_wf_ai_incident_investigator(
+    openrouter_cred_id: str,
+    mcp_bearer_cred_id: str | None = None,
+    model_id: str = DEFAULT_LLM_MODEL,
+    mcp_gateway_base_url: str = MCP_GATEWAY_BASE_URL,
+) -> dict[str, Any]:
+    """Build Workflow 08: Autonomous MCP AI worker that investigates a Keep Incident and writes a report."""
+    gateway = mcp_gateway_base_url.rstrip("/")
+
+    prep_code = r"""
+const item = $input.first().json || {};
+const body = (item.body && typeof item.body === 'object') ? item.body : item;
+
+const incidentId = String(body.incident_id || body.id || '').trim();
+const incidentName = String(body.incident_name || body.user_generated_name || body.name || '').trim();
+const severity = String(body.severity || 'high').trim().toLowerCase();
+const status = String(body.status || 'firing').trim().toLowerCase();
+const alertsCount = body.alerts_count ?? '';
+
+const promptLines = [
+  'Investigate the following Keep Incident and publish a full Markdown Investigation Report back into Keep:',
+  `- Incident ID: ${incidentId || '(MISSING — abort)'}`,
+  incidentName ? `- Incident Name: ${incidentName}` : '',
+  `- Severity: ${severity}`,
+  `- Status: ${status}`,
+  alertsCount !== '' ? `- Reported Alerts Count: ${alertsCount}` : '',
+  '',
+  'Step 1: Call `keep_get_incident` with the exact Incident ID above to inspect all linked alerts, entities, and drilldown URLs.',
+  'Step 2: Pivot across Elastic SIEM, Arkime PCAP, BloodHound AD, and ClickHouse OCSF MCP tools to gather real evidence.',
+  'Step 3: Publish the structured Markdown report directly onto this Keep Incident using `keep_add_incident_report`.',
+].filter(Boolean);
+
+return [{
+  json: {
+    ok: Boolean(incidentId),
+    accepted: Boolean(incidentId),
+    workflow: '08 - AI Incident Investigator -> Keep',
+    incident_id: incidentId,
+    incident_name: incidentName,
+    severity,
+    status,
+    agent_prompt: promptLines.join('\n'),
+  },
+}];
+""".strip()
+
+    wait_code = r"""
+const item = $input.first().json || {};
+if (!item.incident_id) {
+  return [];
+}
+// Allow Keep POST /incidents/{id}/alerts to commit before fetching linked alerts on incident:created
+await new Promise((resolve) => setTimeout(resolve, 2500));
+return [{ json: item }];
+""".strip()
+
+    system_message = (
+        "You are Philipp's autonomous SOC Tier-2 AI Incident Investigator for Keep (https://keep.frenzel.lol).\n"
+        "You have live MCP tool access to 5 SOC telemetry & case tools:\n"
+        "1) Keep Alerts & Incidents (/keep/mcp): keep_get_incident, keep_list_alerts, keep_add_incident_report, "
+        "keep_update_incident.\n"
+        "2) Elastic SIEM (/elastic/mcp): query logs-* ECS telemetry, process execution, authentication, Suricata, "
+        "and Elastic Security alerts.\n"
+        "3) Arkime PCAP (/arkime/mcp): search full packet capture sessions & flows by source/dest IP or port.\n"
+        "4) BloodHound AD (/bloodhound/mcp): analyze Active Directory principals, group memberships, attack paths, "
+        "and Tier-0 exposure in corp.soc.lab.\n"
+        "5) Homelab SOC (/soc/mcp): query ClickHouse OCSF telemetry & Detector Bus verdicts.\n\n"
+        "STRICT INVESTIGATION PROCEDURE:\n"
+        "1. ALWAYS start by calling `keep_get_incident(incident_id)` to retrieve the Incident metadata and ALL "
+        "linked alerts (hosts, source/dest IPs, users, MITRE techniques, timestamps, and drilldown links).\n"
+        "2. Gather concrete evidence from the relevant MCPs (keep queries focused and fast; NEVER fabricate logs "
+        "— explicitly note when a query returns 0 hits):\n"
+        "   - Query Elastic SIEM for host/process/user activity around the alert timeframe.\n"
+        "   - Query Arkime PCAP for network flows involving the source/dest IPs (if any valid IPs are present).\n"
+        "   - Query BloodHound AD if a Windows host or AD user is involved to assess Tier-0 blast radius.\n"
+        "   - Query Homelab SOC OCSF/verdicts if relevant.\n"
+        "3. MANDATORY FINAL STEP: Call `keep_add_incident_report(...)` on the exact `incident_id` with:\n"
+        "   - `verdict`: one of TRUE_POSITIVE, SUSPICIOUS, FALSE_POSITIVE, BENIGN_PURPLE_TEAM\n"
+        "   - `confidence`: high, medium, or low\n"
+        "   - `executive_summary`: 2-3 crisp sentences summarizing what happened, scope, and verdict (this appears "
+        "immediately at the top of the Keep Incident Overview tab!).\n"
+        "   - `recommended_action`: concise next step (respecting Tier-0 guardrail).\n"
+        "   - `blast_radius`, `mitre_techniques`, `affected_hosts` populated cleanly.\n"
+        "   - `report_markdown`: a complete, well-formatted Markdown report containing:\n"
+        "       ## AI Incident Investigation Report\n"
+        "       ### Verdict & Executive Summary\n"
+        "       ### Linked Alerts & Entities\n"
+        "       ### Evidence Findings (Elastic / Arkime / BloodHound / OCSF)\n"
+        "       ### Blast Radius & Tier-0 Risk\n"
+        "       ### Investigation Drilldowns (include clickable Kibana, Arkime, and GRR URLs from the alerts)\n"
+        "       ### Recommended Next Steps\n\n"
+        "HARD GUARDRAILS:\n"
+        "- NEVER execute containment actions inside this workflow (only recommend them).\n"
+        "- NEVER recommend auto-containment for Tier-0 hosts (win-dc01, daybreak, eclipse); require manual out-of-band admin review.\n"
+        "- NEVER execute GRR flows; include GRR only as a clickable drilldown link."
+    )
+
+    nodes: list[dict[str, Any]] = [
+        {
+            "name": "Investigate Incident Webhook",
+            "type": "n8n-nodes-base.webhook",
+            "typeVersion": 2,
+            "position": [160, 300],
+            "webhookId": "soc-ai-investigate",
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "soc-ai-investigate",
+                "responseMode": "responseNode",
+                "options": {},
+            },
+        },
+        {
+            "name": "Prepare Investigation Prompt",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [400, 300],
+            "parameters": {"jsCode": prep_code},
+        },
+        {
+            "name": "Respond 202 Accepted",
+            "type": "n8n-nodes-base.respondToWebhook",
+            "typeVersion": 1.1,
+            "position": [640, 300],
+            "parameters": {
+                "respondWith": "json",
+                "responseBody": "={{ JSON.stringify({ ok: $json.ok, accepted: $json.accepted, workflow: $json.workflow, incident_id: $json.incident_id, incident_name: $json.incident_name }) }}",
+                "options": {"responseCode": 202},
+            },
+        },
+        {
+            "name": "Wait for Attached Alerts",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [880, 300],
+            "parameters": {"jsCode": wait_code},
+        },
+        {
+            "name": "AI Incident Investigator",
+            "type": "@n8n/n8n-nodes-langchain.agent",
+            "typeVersion": 1.7,
+            "position": [1140, 300],
+            "parameters": {
+                "promptType": "define",
+                "text": "={{ $json.agent_prompt }}",
+                "options": {
+                    "systemMessage": system_message,
+                    "maxIterations": 15,
+                },
+            },
+        },
+        _openrouter_lm_node(OPENROUTER_CRED_NAME, openrouter_cred_id, model_id, [740, 560]),
+    ]
+
+    connections: dict[str, Any] = {
+        "Investigate Incident Webhook": {
+            "main": [[{"node": "Prepare Investigation Prompt", "type": "main", "index": 0}]]
+        },
+        "Prepare Investigation Prompt": {
+            "main": [[{"node": "Respond 202 Accepted", "type": "main", "index": 0}]]
+        },
+        "Respond 202 Accepted": {
+            "main": [[{"node": "Wait for Attached Alerts", "type": "main", "index": 0}]]
+        },
+        "Wait for Attached Alerts": {
+            "main": [[{"node": "AI Incident Investigator", "type": "main", "index": 0}]]
+        },
+        OPENROUTER_CRED_NAME: {
+            "ai_languageModel": [[{"node": "AI Incident Investigator", "type": "ai_languageModel", "index": 0}]]
+        },
+    }
+
+    if mcp_bearer_cred_id:
+        for idx, (tool_name, endpoint_path) in enumerate(INVESTIGATOR_MCP_ENDPOINTS):
+            pos = [980 + idx * 220, 560]
+            nodes.append(_mcp_tool_node(tool_name, f"{gateway}{endpoint_path}", mcp_bearer_cred_id, pos))
+            connections[tool_name] = {
+                "ai_tool": [[{"node": "AI Incident Investigator", "type": "ai_tool", "index": 0}]]
+            }
+
+    return {
+        "name": "08 - AI Incident Investigator -> Keep",
         "settings": {"executionOrder": "v1"},
         "nodes": nodes,
         "connections": connections,
@@ -1690,12 +2195,14 @@ def build_all_n8n_workflows(
     keep_url: str = KEEP_INTERNAL_URL,
     keep_api_key: str = KEEP_API_KEY,
     n8n_internal_url: str = N8N_INTERNAL_URL,
+    mcp_gateway_base_url: str = MCP_GATEWAY_BASE_URL,
 ) -> list[dict[str, Any]]:
-    """Build all 5 n8n <-> Keep SOAR workflow specs."""
+    """Build all 7 n8n <-> Keep SOAR & AI Worker workflow specs."""
     return [
         build_wf_elastic_alert_intake(
             keep_url=keep_url,
             keep_api_key=keep_api_key,
+            n8n_internal_url=n8n_internal_url,
         ),
         build_wf_keep_adaptive_router(
             keep_url=keep_url,
@@ -1705,6 +2212,7 @@ def build_all_n8n_workflows(
         build_wf_yara_hunt(
             keep_url=keep_url,
             keep_api_key=keep_api_key,
+            n8n_internal_url=n8n_internal_url,
         ),
         build_wf_elastic_ack(),
         build_wf_soc_ai_agent(
@@ -1713,6 +2221,19 @@ def build_all_n8n_workflows(
             model_id=model_id,
             keep_url=keep_url,
             keep_api_key=keep_api_key,
+            mcp_gateway_base_url=mcp_gateway_base_url,
+        ),
+        build_wf_ai_incident_correlator(
+            openrouter_cred_id=openrouter_cred_id,
+            mcp_bearer_cred_id=mcp_bearer_cred_id,
+            model_id=model_id,
+            mcp_gateway_base_url=mcp_gateway_base_url,
+        ),
+        build_wf_ai_incident_investigator(
+            openrouter_cred_id=openrouter_cred_id,
+            mcp_bearer_cred_id=mcp_bearer_cred_id,
+            model_id=model_id,
+            mcp_gateway_base_url=mcp_gateway_base_url,
         ),
     ]
 
@@ -1726,7 +2247,7 @@ def build_all_keep_workflows(
     *,
     provider_name: str = KEEP_WEBHOOK_PROVIDER_ID,
 ) -> list[dict[str, str]]:
-    """Build the 3 native Keep YAML workflow specs invoking n8n adaptive responses."""
+    """Build the 5 native Keep YAML workflow specs invoking n8n SOAR & AI workers."""
     provider_ref = f"{{{{ providers.{provider_name} }}}}"
 
     wf_sync_elastic = f"""workflow:
@@ -1792,10 +2313,61 @@ def build_all_keep_workflows(
             elastic_alert_id: "{{{{ alert.elastic_alert_id }}}}"
 """
 
+    wf_ai_correlate = f"""workflow:
+  id: n8n-ai-correlate-incident
+  name: n8n-ai-correlate-incident
+  description: Run the n8n MCP AI Incident Correlator on this alert to group it into an existing or new Keep Incident.
+  triggers:
+    - type: manual
+  actions:
+    - name: n8n-ai-correlate-incident
+      provider:
+        type: webhook
+        config: "{provider_ref}"
+        with:
+          body:
+            action: ai_correlate
+            fingerprint: "{{{{ alert.fingerprint }}}}"
+            name: "{{{{ alert.name }}}}"
+            host: "{{{{ alert.host }}}}"
+            source_ip: "{{{{ alert.source_ip }}}}"
+            dest_ip: "{{{{ alert.dest_ip }}}}"
+            user: "{{{{ alert.user }}}}"
+            severity: "{{{{ alert.severity }}}}"
+            mitre_technique: "{{{{ alert.mitre_technique }}}}"
+            description: "{{{{ alert.description }}}}"
+"""
+
+    wf_ai_investigate = f"""workflow:
+  id: n8n-ai-investigate-incident
+  name: n8n-ai-investigate-incident
+  description: Automatically investigate newly created Keep Incidents via n8n MCP AI Worker (Elastic, Arkime, BloodHound, OCSF) and write a structured Markdown report back into Keep.
+  triggers:
+    - type: incident
+      events:
+        - created
+    - type: manual
+  actions:
+    - name: n8n-ai-investigate-incident
+      provider:
+        type: webhook
+        config: "{provider_ref}"
+        with:
+          body:
+            action: ai_investigate
+            incident_id: "{{{{ incident.id }}}}"
+            incident_name: "{{{{ incident.user_generated_name }}}}"
+            severity: "{{{{ incident.severity }}}}"
+            status: "{{{{ incident.status }}}}"
+            alerts_count: "{{{{ incident.alerts_count }}}}"
+"""
+
     return [
         {"name": "n8n-sync-status-to-elastic", "yaml": wf_sync_elastic},
         {"name": "n8n-elastic-host-context", "yaml": wf_host_context},
         {"name": "n8n-contain-host", "yaml": wf_contain_host},
+        {"name": "n8n-ai-correlate-incident", "yaml": wf_ai_correlate},
+        {"name": "n8n-ai-investigate-incident", "yaml": wf_ai_investigate},
     ]
 
 

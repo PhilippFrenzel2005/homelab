@@ -131,7 +131,7 @@ def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
         mcp_bearer_cred_id="cred-mcp-test",
         model_id="deepseek/deepseek-v4.1-flash",
     )
-    assert len(workflows) == 5
+    assert len(workflows) == 7
     by_name = {wf["name"]: wf for wf in workflows}
 
     assert "07 - Tier-1 AI Triage & Enrich -> Keep" not in by_name
@@ -140,6 +140,8 @@ def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
     wf2 = by_name["02 - Daily YARA & IOC Threat Hunt -> Keep"]
     wf4 = by_name["04 - Sync Alert Status to Kibana Elastic"]
     wf5 = by_name["05 - SOC AI Agent (MCP: Full SOC Suite)"]
+    wf7 = by_name["07 - AI Incident Correlator -> Keep"]
+    wf8 = by_name["08 - AI Incident Investigator -> Keep"]
 
     # 1. Zero DFIR-IRIS, NocoBase, GRR flow execution, or legacy DeepSeek T1 references in ANY workflow
     for wf in workflows:
@@ -177,8 +179,10 @@ def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
     assert _webhook_paths(wf6) == {"soc-keep-action"}
     assert _webhook_paths(wf2) == {"soc-yara-hunt"}
     assert _webhook_paths(wf4) == {"soc-elastic-ack"}
+    assert _webhook_paths(wf7) == {"soc-ai-correlate"}
+    assert _webhook_paths(wf8) == {"soc-ai-investigate"}
 
-    # 4. Workflow 01 pushes clean alerts + drilldowns to Keep /alerts/event without calling soc-ai-triage
+    # 4. Workflow 01 pushes clean alerts + drilldowns to Keep /alerts/event and triggers async AI correlation
     assert [n["name"] for n in wf1["nodes"]] == [
         "Elastic Alert Webhook",
         "Push Normalized Alert to Keep",
@@ -194,11 +198,12 @@ def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
         "kibana_discover",
         "arkime_pcap",
         "grr_client",
+        "/webhook/soc-ai-correlate",
     ):
         assert token in wf1_json, f"Expected {token!r} in Workflow 01"
     assert "soc-ai-triage" not in wf1_json
 
-    # 5. Workflow 06 supports the 3 clean adaptive responses + Tier-0 DC guardrail (no ai_retriage)
+    # 5. Workflow 06 supports adaptive responses + AI worker triggers + Tier-0 DC guardrail (no ai_retriage)
     assert [n["name"] for n in wf6["nodes"]] == [
         "Keep Action Webhook",
         "Execute Keep Adaptive Response",
@@ -209,6 +214,8 @@ def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
         "sync_elastic",
         "elastic_host_context",
         "contain_host",
+        "ai_correlate",
+        "ai_investigate",
         "elastic_sync_status",
         "host_events_60m",
         "host_context_summary",
@@ -217,15 +224,18 @@ def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
         "win-dc01",
         "now-60m",
         "/webhook/soc-elastic-ack",
+        "/webhook/soc-ai-correlate",
+        "/webhook/soc-ai-investigate",
     ):
         assert token in wf6_json, f"Expected {token!r} in Workflow 06"
     assert "ai_retriage" not in wf6_json
     assert "soc-ai-triage" not in wf6_json
 
-    # 6. Workflow 02 posts YARA hits directly into Keep with source yara-hunt
+    # 6. Workflow 02 posts YARA hits directly into Keep with source yara-hunt and triggers async AI correlation
     wf2_json = json.dumps(wf2)
     assert "yara-hunt" in wf2_json
     assert "alerts/event" in wf2_json
+    assert "/webhook/soc-ai-correlate" in wf2_json
     assert "soc-ai-triage" not in wf2_json
 
     # 7. Workflow 04 uses POST /api/detection_engine/signals/status (Kibana 8.17+)
@@ -277,22 +287,61 @@ def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
     ):
         assert path in sys_msg, f"Expected {path} documented in Workflow 05 systemMessage"
 
+    # 9. Workflow 07 (AI Incident Correlator) responds 202 before Agent and wires Keep + Elastic MCPs
+    wf7_mcps = {
+        n["name"]: n["parameters"]["endpointUrl"]
+        for n in wf7["nodes"]
+        if n["type"] == "@n8n/n8n-nodes-langchain.mcpClientTool"
+    }
+    assert wf7_mcps == {
+        "MCP: Keep Alerts (/keep/mcp)": "http://192.168.178.129:8800/keep/mcp",
+        "MCP: Elastic SIEM (/elastic/mcp)": "http://192.168.178.129:8800/elastic/mcp",
+    }
+    wf7_agent = next(n for n in wf7["nodes"] if n["name"] == "AI Incident Correlator")
+    assert wf7_agent["parameters"]["promptType"] == "define"
+    assert wf7_agent["parameters"]["text"] == "={{ $json.agent_prompt }}"
+    assert "keep_attach_alerts_to_incident" in wf7_agent["parameters"]["options"]["systemMessage"]
+    assert "keep_create_incident" in wf7_agent["parameters"]["options"]["systemMessage"]
+    assert wf7["connections"]["Respond 202 Accepted"]["main"][0][0]["node"] == "AI Incident Correlator"
+
+    # 10. Workflow 08 (AI Incident Investigator) responds 202, waits for alerts, wires 5 MCPs, writes Keep report
+    wf8_mcps = {
+        n["name"]: n["parameters"]["endpointUrl"]
+        for n in wf8["nodes"]
+        if n["type"] == "@n8n/n8n-nodes-langchain.mcpClientTool"
+    }
+    assert wf8_mcps == {
+        "MCP: Keep Alerts (/keep/mcp)": "http://192.168.178.129:8800/keep/mcp",
+        "MCP: Elastic SIEM (/elastic/mcp)": "http://192.168.178.129:8800/elastic/mcp",
+        "MCP: Arkime PCAP (/arkime/mcp)": "http://192.168.178.129:8800/arkime/mcp",
+        "MCP: BloodHound AD (/bloodhound/mcp)": "http://192.168.178.129:8800/bloodhound/mcp",
+        "MCP: Homelab SOC (/soc/mcp)": "http://192.168.178.129:8800/soc/mcp",
+    }
+    wf8_agent = next(n for n in wf8["nodes"] if n["name"] == "AI Incident Investigator")
+    assert wf8_agent["parameters"]["promptType"] == "define"
+    assert wf8_agent["parameters"]["text"] == "={{ $json.agent_prompt }}"
+    assert "keep_get_incident" in wf8_agent["parameters"]["options"]["systemMessage"]
+    assert "keep_add_incident_report" in wf8_agent["parameters"]["options"]["systemMessage"]
+    assert wf8["connections"]["Respond 202 Accepted"]["main"][0][0]["node"] == "Wait for Attached Alerts"
+    assert wf8["connections"]["Wait for Attached Alerts"]["main"][0][0]["node"] == "AI Incident Investigator"
+
 
 def test_native_keep_yaml_workflows_parse_cleanly() -> None:
     mod = _load_module("wire_n8n_keep", WIRE_SCRIPT)
     keep_wfs = mod.build_all_keep_workflows()
-    assert len(keep_wfs) == 3
+    assert len(keep_wfs) == 5
     by_name = {w["name"]: yaml.safe_load(w["yaml"]) for w in keep_wfs}
 
-    expected = {
+    expected_alert_wfs = {
         "n8n-sync-status-to-elastic": "sync_elastic",
         "n8n-elastic-host-context": "elastic_host_context",
         "n8n-contain-host": "contain_host",
+        "n8n-ai-correlate-incident": "ai_correlate",
     }
     assert "n8n-ai-triage-enrich" not in by_name
-    assert set(by_name.keys()) == set(expected.keys())
+    assert set(by_name.keys()) == set(expected_alert_wfs.keys()) | {"n8n-ai-investigate-incident"}
 
-    for name, expected_action in expected.items():
+    for name, expected_action in expected_alert_wfs.items():
         doc = by_name[name]
         assert "workflow" in doc
         wf = doc["workflow"]
@@ -313,6 +362,16 @@ def test_native_keep_yaml_workflows_parse_cleanly() -> None:
     assert trigger_types == {"alert", "manual"}
     alert_trigger = next(t for t in sync_triggers if t["type"] == "alert")
     assert alert_trigger["only_on_change"] == ["status"]
+
+    # Verify incident investigator workflow triggers ONLY on incident:created + manual (never updated -> no loop!)
+    inv_wf = by_name["n8n-ai-investigate-incident"]["workflow"]
+    inv_triggers = inv_wf["triggers"]
+    assert {t["type"] for t in inv_triggers} == {"incident", "manual"}
+    inc_trigger = next(t for t in inv_triggers if t["type"] == "incident")
+    assert inc_trigger["events"] == ["created"]
+    inv_body = inv_wf["actions"][0]["provider"]["with"]["body"]
+    assert inv_body["action"] == "ai_investigate"
+    assert inv_body["incident_id"] == "{{ incident.id }}"
 
 
 def test_daily_yara_hunt_builds_keep_payload_without_iris() -> None:
@@ -346,8 +405,12 @@ def test_cli_dry_run_exits_cleanly(tmp_path: Path, capsys) -> None:
     rc = mod.main(["--dry-run", "--env-file", str(fake_env)])
     assert rc == 0
     out = capsys.readouterr().out
-    assert "Dry-run OK: built 5 n8n workflows + 3 Keep YAML workflows" in out
+    assert "Dry-run OK: built 7 n8n workflows + 5 Keep YAML workflows" in out
     assert "soc-keep-action" in out
+    assert "soc-ai-correlate" in out
+    assert "soc-ai-investigate" in out
     assert "n8n-sync-status-to-elastic" in out
+    assert "n8n-ai-correlate-incident" in out
+    assert "n8n-ai-investigate-incident" in out
     assert "soc-ai-triage" not in out
     assert "n8n-ai-triage-enrich" not in out

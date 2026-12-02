@@ -61,6 +61,19 @@ class FakeKeepClient:
             },
         ]
 
+        self.incidents: dict[str, dict[str, Any]] = {
+            "inc-1": {
+                "id": "inc-1",
+                "user_generated_name": "AD Kill Chain",
+                "user_summary": "Initial summary",
+                "status": "firing",
+                "severity": "high",
+                "alerts_count": 1,
+                "enrichments": {},
+            }
+        }
+        self.incident_comments: list[tuple[str, str]] = []
+
     def request(self, method: str, path: str, body: Any = None) -> Any:
         self.calls.append((method, path, body))
         if method == "GET" and path == "/alerts":
@@ -82,12 +95,34 @@ class FakeKeepClient:
             return {"workflow_execution_id": "exec-123", "status": "running"}
         if method == "GET" and path.startswith("/workflows/") and path.endswith("/runs"):
             return {"items": [{"id": "exec-123", "status": "success", "triggered_by": "manual"}]}
-        if method == "GET" and path.startswith("/incidents"):
-            return {"items": [{"id": "inc-1", "user_generated_name": "AD Kill Chain", "status": "firing", "severity": "high"}]}
+        if method == "GET" and path.startswith("/incidents?"):
+            return {"items": list(self.incidents.values())}
+        if method == "GET" and path.startswith("/incidents/") and "/alerts" in path:
+            return {"items": [self.alerts["fp-ws01"]]}
+        if method == "GET" and path.startswith("/incidents/"):
+            iid = path.split("/incidents/", 1)[1]
+            return self.incidents[iid]
+        if method == "PUT" and path.startswith("/incidents/"):
+            iid = path.split("/incidents/", 1)[1]
+            self.incidents[iid].update(body)
+            return self.incidents[iid]
         if method == "POST" and path == "/incidents":
-            return {"id": "inc-new", **body}
-        if method == "POST" and path == "/incidents/inc-new/alerts":
+            self.incidents["inc-new"] = {"id": "inc-new", **body}
+            return self.incidents["inc-new"]
+        if method == "POST" and path.startswith("/incidents/") and path.endswith("/alerts"):
             return {"attached": body}
+        if method == "POST" and path.startswith("/incidents/") and path.endswith("/comment"):
+            iid = path.split("/incidents/", 1)[1].split("/", 1)[0]
+            self.incident_comments.append((iid, body.get("comment", "")))
+            return {"ok": True}
+        if method == "POST" and path.startswith("/incidents/") and path.endswith("/enrich"):
+            iid = path.split("/incidents/", 1)[1].split("/", 1)[0]
+            self.incidents[iid].setdefault("enrichments", {}).update(body.get("enrichments", {}))
+            return {"ok": True}
+        if method == "POST" and path.startswith("/incidents/") and path.endswith("/status"):
+            iid = path.split("/incidents/", 1)[1].split("/", 1)[0]
+            self.incidents[iid]["status"] = body["status"]
+            return {"ok": True}
         raise AssertionError(f"Unhandled mock request: {method} {path}")
 
 
@@ -127,6 +162,11 @@ async def test_keep_mcp_registers_all_tools_and_lists_filtered_alerts() -> None:
         "keep_get_workflow_runs",
         "keep_list_incidents",
         "keep_create_incident",
+        "keep_get_incident",
+        "keep_attach_alerts_to_incident",
+        "keep_update_incident",
+        "keep_add_incident_report",
+        "keep_update_incident_status",
     }.issubset(tool_names)
 
     listed = await _call(mcp, "keep_list_alerts", {"severity": "high"})
@@ -214,3 +254,51 @@ async def test_keep_mcp_create_incident_with_alerts() -> None:
     assert created["ok"] is True
     assert created["incident_id"] == "inc-new"
     assert created["attached_fingerprints"] == ["fp-ws01", "fp-dc01"]
+
+
+@pytest.mark.asyncio
+async def test_keep_mcp_incident_report_attach_and_status() -> None:
+    client = FakeKeepClient()
+    mcp = build_keep_mcp_server(client)
+
+    detail = await _call(mcp, "keep_get_incident", {"incident_id": "inc-1"})
+    assert detail["id"] == "inc-1"
+    assert len(detail["alerts"]) == 1
+
+    attached = await _call(
+        mcp,
+        "keep_attach_alerts_to_incident",
+        {"incident_id": "inc-1", "alert_fingerprints": ["fp-dc01"]},
+    )
+    assert attached["ok"] is True
+
+    rep = await _call(
+        mcp,
+        "keep_add_incident_report",
+        {
+            "incident_id": "inc-1",
+            "report_markdown": "## Investigation Report\nConfirmed lateral movement via WinRM.",
+            "executive_summary": "Confirmed WinRM lateral movement from purple-01 to win-ws01.",
+            "verdict": "TRUE_POSITIVE",
+            "confidence": "94%",
+            "recommended_action": "contain_non_dc_host",
+            "blast_radius": "win-ws01 only (no Tier-0 path)",
+            "mitre_techniques": "T1021.006, T1059.001",
+            "affected_hosts": "win-ws01.corp.soc.lab",
+        },
+    )
+    assert rep["ok"] is True
+    assert len(client.incident_comments) == 1
+    assert "Confirmed lateral movement" in client.incident_comments[0][1]
+    assert client.incidents["inc-1"]["user_summary"].startswith("[TRUE_POSITIVE · 94%]")
+    assert client.incidents["inc-1"]["enrichments"]["ai_verdict"] == "TRUE_POSITIVE"
+    put_inc_calls = [body for method, path, body in client.calls if method == "PUT" and path.startswith("/incidents/")]
+    assert put_inc_calls and all("severity" not in (b or {}) for b in put_inc_calls)
+
+    st = await _call(
+        mcp,
+        "keep_update_incident_status",
+        {"incident_id": "inc-1", "status": "acknowledged", "comment": "Analyst reviewing report"},
+    )
+    assert st["ok"] is True
+    assert client.incidents["inc-1"]["status"] == "acknowledged"
