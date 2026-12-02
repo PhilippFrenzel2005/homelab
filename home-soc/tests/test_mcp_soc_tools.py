@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from homelab_soc.mcp_soc_tools import (
     MCP_SLUGS,
+    _kibana_discover_url,
     build_all_mcp_servers,
     build_arkime_mcp,
     build_bloodhound_mcp,
@@ -51,6 +52,7 @@ EXPECTED_TOOLS: dict[str, set[str]] = {
         "opencti_search_observables",
         "opencti_search_indicators",
         "opencti_search_reports",
+        "opencti_search_attack_patterns",
         "opencti_create_observable",
     },
     "cape": {
@@ -298,6 +300,21 @@ class FakeOpenCTIClient:
                     "edges": [{"node": {"id": "ind-1", "name": "C2 IP", "pattern": "[ipv4-addr:value = '203.0.113.5']"}}]
                 }
             }
+        if "attackPatterns" in query:
+            return {
+                "attackPatterns": {
+                    "edges": [
+                        {
+                            "node": {
+                                "id": "ap-1021",
+                                "name": "Windows Remote Management",
+                                "x_mitre_id": "T1021.006",
+                                "description": "Adversaries may use Valid Accounts to interact with remote systems using WinRM.",
+                            }
+                        }
+                    ]
+                }
+            }
         if "reports" in query:
             return {
                 "reports": {
@@ -407,7 +424,14 @@ async def test_all_seven_mcps_register_exact_36_tools() -> None:
         names = {t.name for t in tools}
         assert names == expected, f"Mismatch on {slug}: {names ^ expected}"
         total_tools += len(names)
-    assert total_tools == 36
+    assert total_tools == 37
+
+
+def test_kibana_discover_url_escapes_rison_quotes_and_parens() -> None:
+    url = _kibana_discover_url("host.name:'win-ws01' AND (process.name:powershell.exe)", 60)
+    assert url.startswith("https://elastic.frenzel.lol/app/discover#/")
+    assert "(" not in url and ")" not in url
+    assert "now-60m" in url
 
 
 # ---------------------------------------------------------------------------
@@ -472,10 +496,18 @@ async def test_elastic_and_kibana_tools() -> None:
     logs = await _call(mcp, "elastic_search_logs", {"query": "powershell", "host": "win-ws01"})
     assert logs["total"] == 1
     assert logs["hits"][0]["process.name"] == "powershell.exe"
+    assert logs["ui_url"].startswith("https://elastic.frenzel.lol/app/discover#/")
+    assert "(" not in logs["ui_url"] and ")" not in logs["ui_url"]
 
-    act = await _call(mcp, "elastic_host_activity", {"host": "win-ws01"})
+    act = await _call(mcp, "elastic_host_activity", {"host": "win-ws01.corp.soc.lab"})
     assert act["total_docs"] == 42
     assert act["top_processes"][0] == {"key": "powershell.exe", "count": 12}
+    assert act["ui_url"].startswith("https://elastic.frenzel.lol/app/discover#/")
+    # Verify resilient bool.should host matching (exact + short prefix + wildcard)
+    act_query = client.es_calls[1][2]["query"]["bool"]["filter"]
+    should_block = next(f["bool"]["should"] for f in act_query if "bool" in f and "should" in f["bool"])
+    assert any(c == {"prefix": {"host.name": "win-ws01"}} for c in should_block)
+    assert any("query_string" in c and "win-ws01" in c["query_string"]["query"] for c in should_block)
 
     idx = await _call(mcp, "elastic_list_indices", {"pattern": "logs-*"})
     assert idx["indices"][0]["docs_count"] == 1200
@@ -483,6 +515,8 @@ async def test_elastic_and_kibana_tools() -> None:
     alerts = await _call(mcp, "kibana_list_alerts", {"status": "open"})
     assert alerts["alerts"][0]["alert_id"] == "alert-uuid-1"
     assert alerts["alerts"][0]["mitre"] == ["Lateral Movement: T1021.006 WinRM"]
+    assert alerts["ui_url"].startswith("https://elastic.frenzel.lol/app/security/alerts")
+    assert alerts["alerts"][0]["ui_url"].startswith("https://elastic.frenzel.lol/app/security/alerts")
 
     upd = await _call(mcp, "kibana_update_alert_status", {"alert_id": "alert-uuid-1", "status": "acknowledged"})
     assert upd["ok"] is True
@@ -494,6 +528,7 @@ async def test_elastic_and_kibana_tools() -> None:
 
     rule = await _call(mcp, "kibana_get_rule", {"rule_id": "rule-winrm"})
     assert rule["query"] == "process.name: wsmprovhost.exe"
+    assert rule["ui_url"] == "https://elastic.frenzel.lol/app/security/rules/id/rule-winrm"
 
     agents = await _call(mcp, "kibana_list_fleet_agents")
     assert agents["agents"][0]["hostname"] == "win-ws01"
@@ -507,15 +542,18 @@ async def test_arkime_tools() -> None:
     sess = await _call(mcp, "arkime_search_sessions", {"expression": "ip==10.66.66.12"})
     assert sess["returned"] == 1
     assert sess["sessions"][0]["tls.sni"] == ["c2.example.test"]
+    assert sess["ui_url"].startswith("https://pcap.frenzel.lol/sessions?expression=")
 
     uniq = await _call(mcp, "arkime_unique_values", {"field": "protocols"})
     assert uniq["values"][0] == {"value": "tcp", "count": 100}
 
     conns = await _call(mcp, "arkime_host_connections", {"ip": "10.66.66.12"})
     assert conns["node_count"] == 1 and conns["link_count"] == 1
+    assert conns["ui_url"].startswith("https://pcap.frenzel.lol/sessions?expression=ip%3D%3D10.66.66.12")
 
     detail = await _call(mcp, "arkime_get_session", {"node": "eclipse", "session_id": "sess-123"})
     assert "GET /payload HTTP/1.1" in detail["packet_preview"]
+    assert detail["ui_url"] == "https://pcap.frenzel.lol/sessions?expression=id%3D%3Dsess-123"
 
 
 @pytest.mark.asyncio
@@ -528,12 +566,15 @@ async def test_bloodhound_tools_and_guardrail() -> None:
 
     found = await _call(mcp, "bh_search_nodes", {"query": "ADMIN", "kind": "User"})
     assert found["nodes"][0]["objectid"] == "S-1-5-21-1-500"
+    assert found["ui_url"].startswith("https://ad.frenzel.lol/ui/explore")
 
     node = await _call(mcp, "bh_get_node", {"object_id": "S-1-5-21-1-500", "kind": "User"})
     assert node["endpoint"] == "/api/v2/users/S-1-5-21-1-500"
+    assert node["ui_url"].startswith("https://ad.frenzel.lol/ui/explore")
 
     path = await _call(mcp, "bh_shortest_path_to_tier0", {"start_node_name": "jdoe"})
     assert path["node_count"] == 2 and path["edge_count"] == 1
+    assert path["ui_url"].startswith("https://ad.frenzel.lol/ui/explore")
 
     blocked = await _call(mcp, "bh_cypher_readonly", {"query": "MATCH (n) DETACH DELETE n"})
     assert blocked["ok"] is False and blocked["blocked"] is True
@@ -541,6 +582,29 @@ async def test_bloodhound_tools_and_guardrail() -> None:
 
     ok_q = await _call(mcp, "bh_cypher_readonly", {"query": "MATCH (n:User) RETURN n LIMIT 5"})
     assert ok_q["ok"] is True and ok_q["node_count"] == 2
+    assert ok_q["ui_url"].startswith("https://ad.frenzel.lol/ui/explore")
+
+
+@pytest.mark.asyncio
+async def test_bloodhound_404_cypher_returns_zero_paths_cleanly() -> None:
+    class NotFoundBHClient(FakeBloodHoundClient):
+        def request(self, method: str, path: str, body: Any = None) -> Any:
+            if path == "/api/v2/graphs/cypher":
+                raise RuntimeError("HTTP 404 POST http://127.0.0.1:8080/api/v2/graphs/cypher: Resource not found")
+            return super().request(method, path, body)
+
+    mcp = build_bloodhound_mcp(NotFoundBHClient())  # type: ignore[arg-type]
+    path = await _call(mcp, "bh_shortest_path_to_tier0", {"start_node_name": "jdoe"})
+    assert path["ok"] is True
+    assert path["paths_found"] == 0
+    assert path["node_count"] == 0
+    assert path["edge_count"] == 0
+    assert path["ui_url"].startswith("https://ad.frenzel.lol/ui/explore")
+
+    cy = await _call(mcp, "bh_cypher_readonly", {"query": "MATCH (n:User {name:'NONE'}) RETURN n"})
+    assert cy["ok"] is True
+    assert cy["node_count"] == 0
+    assert cy["ui_url"].startswith("https://ad.frenzel.lol/ui/explore")
 
 
 @pytest.mark.asyncio
@@ -553,12 +617,24 @@ async def test_opencti_tools() -> None:
 
     obs = await _call(mcp, "opencti_search_observables", {"search": "203.0.113.5"})
     assert obs["observables"][0]["observable_value"] == "203.0.113.5"
+    assert obs["ui_url"].startswith("https://cti.frenzel.lol/dashboard/search/knowledge/")
+    assert obs["observables"][0]["ui_url"] == "https://cti.frenzel.lol/dashboard/observations/observables/obs-1"
 
     inds = await _call(mcp, "opencti_search_indicators", {"search": "203.0.113.5"})
     assert inds["indicators"][0]["name"] == "C2 IP"
+    assert inds["ui_url"].startswith("https://cti.frenzel.lol/dashboard/search/knowledge/")
+    assert inds["indicators"][0]["ui_url"] == "https://cti.frenzel.lol/dashboard/observations/indicators/ind-1"
 
     reps = await _call(mcp, "opencti_search_reports", {"search": "APT"})
     assert reps["reports"][0]["name"] == "APT Lab Report"
+    assert reps["ui_url"].startswith("https://cti.frenzel.lol/dashboard/")
+    assert reps["reports"][0]["ui_url"] == "https://cti.frenzel.lol/dashboard/analyses/reports/rep-1"
+
+    aps = await _call(mcp, "opencti_search_attack_patterns", {"search": "T1021.006"})
+    assert aps["count"] == 1
+    assert aps["attack_patterns"][0]["x_mitre_id"] == "T1021.006"
+    assert aps["attack_patterns"][0]["ui_url"] == "https://cti.frenzel.lol/dashboard/arsenal/attack_patterns/ap-1021"
+    assert aps["ui_url"].startswith("https://cti.frenzel.lol/dashboard/search/knowledge/")
 
     created = await _call(
         mcp,
@@ -567,6 +643,7 @@ async def test_opencti_tools() -> None:
     )
     assert created["ok"] is True
     assert created["observable"]["id"] == "obs-1"
+    assert created["ui_url"] == "https://cti.frenzel.lol/dashboard/observations/observables/obs-1"
 
 
 @pytest.mark.asyncio

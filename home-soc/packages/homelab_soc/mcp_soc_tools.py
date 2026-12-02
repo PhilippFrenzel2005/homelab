@@ -4,7 +4,7 @@ Endpoints exposed by the Starlette app:
   - /elastic/mcp     (Elasticsearch + Kibana Security / Fleet — 8 tools)
   - /arkime/mcp      (Arkime Full PCAP Viewer — 4 tools)
   - /bloodhound/mcp  (BloodHound CE AD Attack Paths — 5 tools)
-  - /opencti/mcp     (OpenCTI Threat Intelligence GraphQL — 5 tools)
+  - /opencti/mcp     (OpenCTI Threat Intelligence GraphQL — 6 tools)
   - /cape/mcp        (CAPEv2 Malware Sandbox — 5 tools)
   - /caldera/mcp     (MITRE Caldera Adversary Emulation — 5 tools)
   - /vectr/mcp       (VECTR Purple-Team Assessment Tracking — 4 tools)
@@ -47,6 +47,52 @@ MCP_SLUGS: tuple[str, ...] = (
 )
 
 VALID_KIBANA_ALERT_STATUSES = {"open", "acknowledged", "closed"}
+
+DEFAULT_KIBANA_PUBLIC_URL = os.environ.get("SOC_KIBANA_PUBLIC_URL", "https://elastic.frenzel.lol").rstrip("/")
+DEFAULT_ARKIME_PUBLIC_URL = os.environ.get("SOC_ARKIME_PUBLIC_URL", "https://pcap.frenzel.lol").rstrip("/")
+DEFAULT_BLOODHOUND_PUBLIC_URL = os.environ.get("SOC_BLOODHOUND_PUBLIC_URL", "https://ad.frenzel.lol").rstrip("/")
+DEFAULT_OPENCTI_PUBLIC_URL = os.environ.get("SOC_OPENCTI_PUBLIC_URL", "https://cti.frenzel.lol").rstrip("/")
+
+
+def _encode_parens(url: str) -> str:
+    """Percent-encode '(' and ')' so Markdown/HTML renderers never truncate RISON URLs."""
+    return url.replace("(", "%28").replace(")", "%29")
+
+
+def _rison_quote(value: str) -> str:
+    escaped = value.replace("'", "!'")
+    return urllib.parse.quote(escaped, safe="")
+
+
+def _kibana_discover_url(
+    kql_query: str,
+    minutes: int = 60,
+    kibana_public_url: str | None = None,
+) -> str:
+    """Build a RISON-safe, parenthesis-encoded Kibana Discover deep-link URL."""
+    base = (kibana_public_url or DEFAULT_KIBANA_PUBLIC_URL).rstrip("/")
+    mins = max(1, min(int(minutes), 43200))
+    q = (kql_query or "").strip() or "*"
+    return _encode_parens(
+        f"{base}/app/discover#/?_g=(time:(from:now-{mins}m,to:now))"
+        f"&_a=(query:(language:kuery,query:'{_rison_quote(q)}'))"
+    )
+
+
+def _host_filter_clause(host: str) -> dict[str, Any]:
+    """Match exact host.name, short lowercase prefix, and wildcard host.name in Elasticsearch."""
+    host_clean = (host or "").strip()
+    short_host = host_clean.lower().split(".", 1)[0]
+    return {
+        "bool": {
+            "should": [
+                {"term": {"host.name": host_clean}},
+                {"prefix": {"host.name": short_host}},
+                {"query_string": {"query": f"host.name:*{short_host}*", "lenient": True}},
+            ],
+            "minimum_should_match": 1,
+        }
+    }
 
 _BH_KIND_ENDPOINTS: dict[str, str] = {
     "base": "base",
@@ -311,7 +357,7 @@ def build_elastic_mcp(client: ElasticKibanaClient | None = None) -> MCPServer:
             {"range": {"@timestamp": {"gte": f"now-{minutes}m", "lte": "now"}}},
         ]
         if host and host.strip():
-            filters.append({"term": {"host.name": host.strip()}})
+            filters.append(_host_filter_clause(host.strip()))
 
         must: list[dict[str, Any]] = []
         if query and query.strip() and query.strip() != "*":
@@ -341,6 +387,12 @@ def build_elastic_mcp(client: ElasticKibanaClient | None = None) -> MCPServer:
         total_raw = hits_obj.get("total")
         total = total_raw.get("value", 0) if isinstance(total_raw, dict) else int(total_raw or 0)
         hits = [_compact_log_hit(h) for h in (hits_obj.get("hits") or []) if isinstance(h, dict)]
+        kql_parts: list[str] = []
+        if host and host.strip():
+            kql_parts.append(f'host.name:"{host.strip()}"')
+        if query and query.strip() and query.strip() != "*":
+            kql_parts.append(query.strip())
+        discover_url = _kibana_discover_url(" AND ".join(kql_parts) if kql_parts else "*", minutes=minutes)
         return json.dumps(
             {
                 "index_pattern": index_pattern,
@@ -348,6 +400,7 @@ def build_elastic_mcp(client: ElasticKibanaClient | None = None) -> MCPServer:
                 "host": host,
                 "total": total,
                 "returned": len(hits),
+                "ui_url": discover_url,
                 "hits": hits,
             },
             indent=2,
@@ -366,7 +419,7 @@ def build_elastic_mcp(client: ElasticKibanaClient | None = None) -> MCPServer:
                 "bool": {
                     "filter": [
                         {"range": {"@timestamp": {"gte": f"now-{minutes}m", "lte": "now"}}},
-                        {"term": {"host.name": host_clean}},
+                        _host_filter_clause(host_clean),
                     ]
                 }
             },
@@ -395,6 +448,7 @@ def build_elastic_mcp(client: ElasticKibanaClient | None = None) -> MCPServer:
                 "host": host_clean,
                 "minutes": minutes,
                 "total_docs": total,
+                "ui_url": _kibana_discover_url(f'host.name:"{host_clean}"', minutes=minutes),
                 "top_event_datasets": _buckets("datasets"),
                 "top_processes": _buckets("processes"),
                 "top_event_actions": _buckets("actions"),
@@ -437,7 +491,7 @@ def build_elastic_mcp(client: ElasticKibanaClient | None = None) -> MCPServer:
         if st and st != "all":
             filters.append({"term": {"kibana.alert.workflow_status": st}})
         if host and host.strip():
-            filters.append({"term": {"host.name": host.strip()}})
+            filters.append(_host_filter_clause(host.strip()))
 
         body: dict[str, Any] = {
             "size": limit,
@@ -454,9 +508,16 @@ def build_elastic_mcp(client: ElasticKibanaClient | None = None) -> MCPServer:
             if not isinstance(h, dict):
                 continue
             src = h.get("_source") or {}
+            aid = str(_dig(src, "kibana.alert.uuid") or h.get("_id") or "")
+            idx_name = str(h.get("_index") or ".internal.alerts-security.alerts-default-000001")
+            alert_url = _encode_parens(
+                f"{DEFAULT_KIBANA_PUBLIC_URL}/app/security/alerts"
+                f"?flyout=(preview:!(),right:(id:document-details-right,"
+                f"params:(id:'{aid}',indexName:{idx_name},scopeId:alerts-page)))"
+            )
             alerts.append(
                 {
-                    "alert_id": _dig(src, "kibana.alert.uuid") or h.get("_id") or "",
+                    "alert_id": aid,
                     "rule_name": _dig(src, "kibana.alert.rule.name") or "",
                     "severity": _dig(src, "kibana.alert.severity") or "",
                     "status": _dig(src, "kibana.alert.workflow_status") or "",
@@ -465,10 +526,18 @@ def build_elastic_mcp(client: ElasticKibanaClient | None = None) -> MCPServer:
                     "user": _dig(src, "user.name") or "",
                     "mitre": _extract_mitre(src),
                     "@timestamp": _dig(src, "@timestamp") or "",
+                    "ui_url": alert_url,
                 }
             )
         return json.dumps(
-            {"status_filter": status, "host": host, "total": total, "returned": len(alerts), "alerts": alerts},
+            {
+                "status_filter": status,
+                "host": host,
+                "total": total,
+                "returned": len(alerts),
+                "ui_url": f"{DEFAULT_KIBANA_PUBLIC_URL}/app/security/alerts",
+                "alerts": alerts,
+            },
             indent=2,
         )
 
@@ -554,6 +623,7 @@ def build_elastic_mcp(client: ElasticKibanaClient | None = None) -> MCPServer:
                 "language": res.get("language"),
                 "interval": res.get("interval"),
                 "tags": res.get("tags") or [],
+                "ui_url": f"{DEFAULT_KIBANA_PUBLIC_URL}/app/security/rules/id/{urllib.parse.quote(str(res.get('rule_id') or rid), safe='')}",
             },
             indent=2,
         )
@@ -658,6 +728,9 @@ def build_arkime_mcp(client: ArkimeClient | None = None) -> MCPServer:
         res = ark.request("/api/sessions", params=params)
         raw_sessions = res.get("data") if isinstance(res, dict) else []
         sessions = [_summarize_arkime_session(s) for s in (raw_sessions or []) if isinstance(s, dict)]
+        ark_qs: dict[str, Any] = {"date": hours}
+        if expression and expression.strip():
+            ark_qs = {"expression": expression.strip(), "date": hours}
         return json.dumps(
             {
                 "expression": expression,
@@ -665,6 +738,7 @@ def build_arkime_mcp(client: ArkimeClient | None = None) -> MCPServer:
                 "recordsTotal": res.get("recordsTotal", len(sessions)) if isinstance(res, dict) else len(sessions),
                 "recordsFiltered": res.get("recordsFiltered", len(sessions)) if isinstance(res, dict) else len(sessions),
                 "returned": len(sessions),
+                "ui_url": f"{DEFAULT_ARKIME_PUBLIC_URL}/sessions?{urllib.parse.urlencode(ark_qs)}",
                 "sessions": sessions,
             },
             indent=2,
@@ -739,7 +813,15 @@ def build_arkime_mcp(client: ArkimeClient | None = None) -> MCPServer:
             if isinstance(lk, dict)
         ]
         return json.dumps(
-            {"ip": ip_clean, "hours": hours, "node_count": len(nodes), "link_count": len(links), "nodes": nodes, "links": links},
+            {
+                "ip": ip_clean,
+                "hours": hours,
+                "node_count": len(nodes),
+                "link_count": len(links),
+                "ui_url": f"{DEFAULT_ARKIME_PUBLIC_URL}/sessions?{urllib.parse.urlencode({'expression': f'ip=={ip_clean}', 'date': int(hours)})}",
+                "nodes": nodes,
+                "links": links,
+            },
             indent=2,
         )
 
@@ -774,6 +856,7 @@ def build_arkime_mcp(client: ArkimeClient | None = None) -> MCPServer:
             {
                 "node": effective_node,
                 "session_id": sid,
+                "ui_url": f"{DEFAULT_ARKIME_PUBLIC_URL}/sessions?{urllib.parse.urlencode({'expression': f'id=={sid}'})}",
                 "session": session_info,
                 "packet_preview": packet_preview,
             },
@@ -913,7 +996,11 @@ def build_bloodhound_mcp(client: BloodHoundClient | None = None) -> MCPServer:
             params["type"] = kind.strip()
         res = bh.request("GET", f"/api/v2/search?{urllib.parse.urlencode(params)}")
         nodes = res.get("data") if isinstance(res, dict) else []
-        return json.dumps({"query": q, "kind": kind, "count": len(nodes or []), "nodes": (nodes or [])[:limit]}, indent=2)
+        bh_url = f"{DEFAULT_BLOODHOUND_PUBLIC_URL}/ui/explore?{urllib.parse.urlencode({'searchType': 'node', 'primarySearch': q})}"
+        return json.dumps(
+            {"query": q, "kind": kind, "count": len(nodes or []), "ui_url": bh_url, "nodes": (nodes or [])[:limit]},
+            indent=2,
+        )
 
     @mcp.tool()
     def bh_get_node(object_id: str, kind: str = "Base") -> str:
@@ -924,7 +1011,11 @@ def build_bloodhound_mcp(client: BloodHoundClient | None = None) -> MCPServer:
         ep = _BH_KIND_ENDPOINTS.get((kind or "Base").strip().lower(), "base")
         enc_oid = urllib.parse.quote(oid, safe="")
         res = bh.request("GET", f"/api/v2/{ep}/{enc_oid}")
-        return json.dumps({"object_id": oid, "kind": kind, "endpoint": f"/api/v2/{ep}/{oid}", "data": res.get("data", res)}, indent=2)
+        bh_url = f"{DEFAULT_BLOODHOUND_PUBLIC_URL}/ui/explore?{urllib.parse.urlencode({'searchType': 'node', 'primarySearch': oid})}"
+        return json.dumps(
+            {"object_id": oid, "kind": kind, "endpoint": f"/api/v2/{ep}/{oid}", "ui_url": bh_url, "data": res.get("data", res)},
+            indent=2,
+        )
 
     @mcp.tool()
     def bh_shortest_path_to_tier0(start_node_name: str) -> str:
@@ -940,9 +1031,21 @@ def build_bloodhound_mcp(client: BloodHoundClient | None = None) -> MCPServer:
             "MATCH p=shortestPath((n)-[*1..8]->(t)) "
             "RETURN p LIMIT 10"
         )
-        res = bh.request("POST", "/api/v2/graphs/cypher", {"query": cypher, "include_properties": True})
-        summary = _summarize_bh_graph(res)
-        return json.dumps({"start_node_name": raw_name, "cypher": cypher, **summary}, indent=2)
+        bh_url = f"{DEFAULT_BLOODHOUND_PUBLIC_URL}/ui/explore?{urllib.parse.urlencode({'searchType': 'cypher', 'cypherSearch': cypher})}"
+        try:
+            res = bh.request("POST", "/api/v2/graphs/cypher", {"query": cypher, "include_properties": True})
+            summary = _summarize_bh_graph(res)
+            paths_found = summary.get("edge_count", 0)
+        except RuntimeError as exc:
+            if "HTTP 404" in str(exc):
+                summary = {"node_count": 0, "edge_count": 0, "nodes": [], "edges": []}
+                paths_found = 0
+            else:
+                raise
+        return json.dumps(
+            {"ok": True, "start_node_name": raw_name, "cypher": cypher, "paths_found": paths_found, "ui_url": bh_url, **summary},
+            indent=2,
+        )
 
     @mcp.tool()
     def bh_cypher_readonly(query: str) -> str:
@@ -950,9 +1053,17 @@ def build_bloodhound_mcp(client: BloodHoundClient | None = None) -> MCPServer:
         err = validate_readonly_cypher(query)
         if err:
             return json.dumps({"ok": False, "blocked": True, "guardrail": "bloodhound_readonly_cypher", "error": err}, indent=2)
-        res = bh.request("POST", "/api/v2/graphs/cypher", {"query": query.strip(), "include_properties": True})
-        summary = _summarize_bh_graph(res)
-        return json.dumps({"ok": True, **summary}, indent=2)
+        q_clean = query.strip()
+        bh_url = f"{DEFAULT_BLOODHOUND_PUBLIC_URL}/ui/explore?{urllib.parse.urlencode({'searchType': 'cypher', 'cypherSearch': q_clean})}"
+        try:
+            res = bh.request("POST", "/api/v2/graphs/cypher", {"query": q_clean, "include_properties": True})
+            summary = _summarize_bh_graph(res)
+        except RuntimeError as exc:
+            if "HTTP 404" in str(exc):
+                summary = {"node_count": 0, "edge_count": 0, "nodes": [], "edges": []}
+            else:
+                raise
+        return json.dumps({"ok": True, "ui_url": bh_url, **summary}, indent=2)
 
     return mcp
 
@@ -1046,10 +1157,23 @@ def build_opencti_mcp(client: OpenCTIClient | None = None) -> MCPServer:
           }
         }
         """
-        data = octi.graphql(q, {"search": (search or "").strip(), "first": limit})
+        s_clean = (search or "").strip()
+        data = octi.graphql(q, {"search": s_clean, "first": limit})
         edges = (data.get("stixCyberObservables") or {}).get("edges") or []
-        items = [e.get("node") for e in edges if isinstance(e, dict) and isinstance(e.get("node"), dict)]
-        return json.dumps({"search": search, "count": len(items), "observables": items}, indent=2)
+        items = []
+        for e in edges:
+            node = e.get("node") if isinstance(e, dict) else None
+            if isinstance(node, dict):
+                item = dict(node)
+                if item.get("id"):
+                    item["ui_url"] = f"{DEFAULT_OPENCTI_PUBLIC_URL}/dashboard/observations/observables/{item['id']}"
+                items.append(item)
+        search_url = (
+            f"{DEFAULT_OPENCTI_PUBLIC_URL}/dashboard/search/knowledge/{urllib.parse.quote(s_clean, safe='')}"
+            if s_clean
+            else f"{DEFAULT_OPENCTI_PUBLIC_URL}/dashboard/observations/observables"
+        )
+        return json.dumps({"search": search, "count": len(items), "ui_url": search_url, "observables": items}, indent=2)
 
     @mcp.tool()
     def opencti_search_indicators(search: str, limit: int = 20) -> str:
@@ -1072,10 +1196,23 @@ def build_opencti_mcp(client: OpenCTIClient | None = None) -> MCPServer:
           }
         }
         """
-        data = octi.graphql(q, {"search": (search or "").strip(), "first": limit})
+        s_clean = (search or "").strip()
+        data = octi.graphql(q, {"search": s_clean, "first": limit})
         edges = (data.get("indicators") or {}).get("edges") or []
-        items = [e.get("node") for e in edges if isinstance(e, dict) and isinstance(e.get("node"), dict)]
-        return json.dumps({"search": search, "count": len(items), "indicators": items}, indent=2)
+        items = []
+        for e in edges:
+            node = e.get("node") if isinstance(e, dict) else None
+            if isinstance(node, dict):
+                item = dict(node)
+                if item.get("id"):
+                    item["ui_url"] = f"{DEFAULT_OPENCTI_PUBLIC_URL}/dashboard/observations/indicators/{item['id']}"
+                items.append(item)
+        search_url = (
+            f"{DEFAULT_OPENCTI_PUBLIC_URL}/dashboard/search/knowledge/{urllib.parse.quote(s_clean, safe='')}"
+            if s_clean
+            else f"{DEFAULT_OPENCTI_PUBLIC_URL}/dashboard/observations/indicators"
+        )
+        return json.dumps({"search": search, "count": len(items), "ui_url": search_url, "indicators": items}, indent=2)
 
     @mcp.tool()
     def opencti_search_reports(search: str = "", limit: int = 15) -> str:
@@ -1098,9 +1235,10 @@ def build_opencti_mcp(client: OpenCTIClient | None = None) -> MCPServer:
           }
         }
         """
+        s_clean = (search or "").strip()
         variables: dict[str, Any] = {"first": limit}
-        if search and search.strip():
-            variables["search"] = search.strip()
+        if s_clean:
+            variables["search"] = s_clean
         data = octi.graphql(q, variables)
         edges = (data.get("reports") or {}).get("edges") or []
         items = []
@@ -1109,8 +1247,55 @@ def build_opencti_mcp(client: OpenCTIClient | None = None) -> MCPServer:
             if isinstance(node, dict):
                 item = dict(node)
                 item["description"] = _truncate(item.get("description"), 400)
+                if item.get("id"):
+                    item["ui_url"] = f"{DEFAULT_OPENCTI_PUBLIC_URL}/dashboard/analyses/reports/{item['id']}"
                 items.append(item)
-        return json.dumps({"search": search, "count": len(items), "reports": items}, indent=2)
+        search_url = (
+            f"{DEFAULT_OPENCTI_PUBLIC_URL}/dashboard/search/knowledge/{urllib.parse.quote(s_clean, safe='')}"
+            if s_clean
+            else f"{DEFAULT_OPENCTI_PUBLIC_URL}/dashboard/analyses/reports"
+        )
+        return json.dumps({"search": search, "count": len(items), "ui_url": search_url, "reports": items}, indent=2)
+
+    @mcp.tool()
+    def opencti_search_attack_patterns(search: str, limit: int = 15) -> str:
+        """Search OpenCTI MITRE ATT&CK attack patterns by technique ID (e.g. T1021.006) or name."""
+        limit = max(1, min(int(limit), 50))
+        s_clean = (search or "").strip()
+        q = """
+        query SearchAttackPatterns($search: String, $first: Int) {
+          attackPatterns(search: $search, first: $first) {
+            edges {
+              node {
+                id
+                name
+                x_mitre_id
+                description
+              }
+            }
+          }
+        }
+        """
+        variables: dict[str, Any] = {"first": limit}
+        if s_clean:
+            variables["search"] = s_clean
+        data = octi.graphql(q, variables)
+        edges = (data.get("attackPatterns") or {}).get("edges") or []
+        items = []
+        for e in edges:
+            node = e.get("node") if isinstance(e, dict) else None
+            if isinstance(node, dict):
+                item = dict(node)
+                item["description"] = _truncate(item.get("description"), 300)
+                if item.get("id"):
+                    item["ui_url"] = f"{DEFAULT_OPENCTI_PUBLIC_URL}/dashboard/arsenal/attack_patterns/{item['id']}"
+                items.append(item)
+        search_url = (
+            f"{DEFAULT_OPENCTI_PUBLIC_URL}/dashboard/search/knowledge/{urllib.parse.quote(s_clean, safe='')}"
+            if s_clean
+            else f"{DEFAULT_OPENCTI_PUBLIC_URL}/dashboard/arsenal/attack_patterns"
+        )
+        return json.dumps({"search": search, "count": len(items), "ui_url": search_url, "attack_patterns": items}, indent=2)
 
     @mcp.tool()
     def opencti_create_observable(
@@ -1173,7 +1358,12 @@ def build_opencti_mcp(client: OpenCTIClient | None = None) -> MCPServer:
 
         data = octi.graphql(mutation, variables)
         created = data.get("stixCyberObservableAdd")
-        return json.dumps({"ok": True, "observable": created}, indent=2)
+        obs_url = (
+            f"{DEFAULT_OPENCTI_PUBLIC_URL}/dashboard/observations/observables/{created['id']}"
+            if isinstance(created, dict) and created.get("id")
+            else f"{DEFAULT_OPENCTI_PUBLIC_URL}/dashboard/observations/observables"
+        )
+        return json.dumps({"ok": True, "ui_url": obs_url, "observable": created}, indent=2)
 
     return mcp
 
