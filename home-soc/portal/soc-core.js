@@ -7,6 +7,7 @@
   const APPS = [
     // Home SOC — Detection & SIEM
     { id: 'elastic', section: 'soc', name: 'Elastic Security', short: 'Elastic SIEM', url: 'https://elastic.frenzel.lol/app/security', domain: 'elastic.frenzel.lol', group: 'Detection & SIEM', tag: 'SIEM / XDR', desc: 'ECS alerts, KQL/EQL detection rules, MITRE timelines, Fleet & Defend EDR.', auth: '0-Click Authelia', metric: (s) => s.elastic?.ok ? `${fmt(s.elastic.alerts_count)} alerts · ${s.elastic.rules_count} rules` : 'offline' },
+    { id: 'iris', section: 'soc', name: 'DFIR-IRIS Cases', short: 'DFIR-IRIS', url: 'https://iris.frenzel.lol/', domain: 'iris.frenzel.lol', group: 'Detection & SIEM', tag: 'Case Mgmt / IR', desc: 'Incident response cases, alert triage, IOCs, timelines, Elastic pivots & n8n adaptive webhooks.', auth: '0-Click Authelia', metric: (s) => s.iris?.ok ? `${fmt(s.iris.cases_count)} cases · ${fmt(s.iris.alerts_count)} alerts` : 'offline' },
     { id: 'n8n', section: 'soc', name: 'n8n SOAR Engine', short: 'n8n SOAR', url: 'https://n8n.frenzel.lol/', domain: 'n8n.frenzel.lol', group: 'Detection & SIEM', tag: 'SOAR / MCP', desc: 'Automated alert intake, YARA/IOC hunts, Elastic pivots & MCP AI agents.', auth: '0-Click Authelia', metric: (s) => s.n8n?.ok ? `${s.n8n.active_workflows}/${s.n8n.total_workflows} active` : 'offline' },
     { id: 'detector_bus', section: 'soc', name: 'OCSF Detector Bus', short: 'Detector Bus', url: 'https://detector.frenzel.lol/healthz', domain: 'detector.frenzel.lol', group: 'Detection & SIEM', tag: 'Neural Bus', desc: '4-lane provenance window assembler & streaming verdict API for Jev models.', auth: 'JSON API', metric: (s) => s.detector_bus?.ok ? `${fmt(s.detector_bus.recent_verdicts)} verdicts` : 'offline' },
 
@@ -15,7 +16,7 @@
     { id: 'cape', section: 'soc', name: 'CAPEv2 Sandbox', short: 'CAPEv2', url: 'https://cape.frenzel.lol/', domain: 'cape.frenzel.lol', group: 'DFIR & Malware', tag: 'Malware Lab', desc: 'KVM automated malware detonation, payload unpacking & YARA reports on win-ws01.', auth: '0-Click Authelia', metric: (s) => s.cape?.ok ? 'KVM ready' : 'offline' },
 
     // Home SOC — Visibility & Intel
-    { id: 'arkime', section: 'soc', name: 'Arkime Full PCAP', short: 'Arkime PCAP', url: 'https://pcap.frenzel.lol/', domain: 'pcap.frenzel.lol', group: 'Visibility & Intel', tag: 'Full PCAP', desc: 'Continuous br-soc-range packet capture, SPI session search & PCAP export.', auth: '0-Click Header', metric: (s) => s.arkime?.ok ? 'capturing PCAP' : 'offline' },
+    { id: 'arkime', section: 'soc', name: 'Arkime Full PCAP', short: 'Arkime PCAP', url: 'https://pcap.frenzel.lol/', domain: 'pcap.frenzel.lol', group: 'Visibility & Intel', tag: 'Full PCAP', desc: 'Continuous br-soc-range packet capture, SPI session search & PCAP export.', auth: '0-Click Header', metric: (s) => s.arkime?.ok ? 'capturing PCAP' : (s.arkime?.viewer_ok && !s.arkime?.capture_ok ? 'CAPTURE DOWN' : 'offline') },
     { id: 'opencti', section: 'soc', name: 'OpenCTI Platform', short: 'OpenCTI', url: 'https://cti.frenzel.lol/', domain: 'cti.frenzel.lol', group: 'Visibility & Intel', tag: 'STIX 2.1 CTI', desc: 'Threat intelligence knowledge graph, IOC feeds, malware & ATT&CK mapping.', auth: '0-Click Authelia', metric: (s) => s.opencti?.ok ? 'online' : 'offline' },
 
     // Home SOC — Red & Purple Team

@@ -1,445 +1,666 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Home SOC — Unified Command Center</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>soc.frenzel.lol</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23ffffff%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Crect width=%2724%27 height=%2724%27 rx=%276%27 fill=%27%2309090d%27 stroke=%27none%27/%3E%3Cpath d=%27M12 20s7-3.5 7-8.8V5.5L12 3 5 5.5v5.7C5 16.5 12 20 12 20z%27/%3E%3C/svg%3E">
 <style>
   :root {
-    --bg: #07090f;
-    --bg-1: #0c101a;
-    --bg-2: #121826;
-    --bg-3: #182135;
-    --border: rgba(148, 163, 184, 0.14);
-    --border-hi: rgba(56, 189, 248, 0.45);
-    --text: #e2e8f0;
-    --muted: #94a3b8;
-    --dim: #64748b;
-    --blue: #38bdf8;
-    --cyan: #22d3ee;
-    --green: #34d399;
+    --bg: #050507;
+    --sidebar: #09090d;
+    --surface: #0d0e14;
+    --surface-2: #13151f;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-hi: rgba(255, 255, 255, 0.18);
+    --text: #fafafa;
+    --muted: #a1a1aa;
+    --dim: #71717a;
+    --blue: #60a5fa;
+    --green: #4ade80;
     --amber: #fbbf24;
-    --red: #fb7185;
+    --red: #f87171;
     --purple: #c084fc;
-    --sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-    --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 13px; line-height: 1.45; -webkit-font-smoothing: antialiased; }
-  a { color: var(--blue); text-decoration: none; }
-  a:hover { text-decoration: underline; }
-  .mono { font-family: var(--mono); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); -webkit-font-smoothing: antialiased; }
+  .shell { display: grid; grid-template-columns: 254px 1fr; min-height: 100vh; }
+  @media (max-width: 960px) { .shell { grid-template-columns: 1fr; } .sidebar { display: none; } }
 
-  .shell { display: grid; grid-template-columns: 242px 1fr; min-height: 100vh; }
-  .side {
-    background: var(--bg-1); border-right: 1px solid var(--border);
-    padding: 14px 12px; display: flex; flex-direction: column; gap: 14px;
+  /* Left Navigation Rail */
+  .sidebar {
+    background: var(--sidebar); border-right: 1px solid var(--border);
+    padding: 16px 13px 18px; display: flex; flex-direction: column; gap: 14px;
     position: sticky; top: 0; height: 100vh; overflow-y: auto;
   }
-  .brand { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px; }
-  .brand-title { font-weight: 800; font-size: 14.5px; letter-spacing: -0.02em; color: #fff; display: flex; align-items: center; gap: 8px; }
-  .brand-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); }
-  .nav-lbl { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dim); padding: 0 8px 5px; }
-  .nav-list { display: flex; flex-direction: column; gap: 3px; }
-  .nav-btn {
-    width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 7px 10px; border-radius: 7px; border: 1px solid transparent; background: transparent;
-    color: var(--muted); font-size: 12.5px; font-weight: 500; cursor: pointer; text-align: left;
-    transition: background 0.14s, color 0.14s, border-color 0.14s; text-decoration: none;
+  .brand { display: flex; align-items: center; gap: 10px; padding: 4px 6px; }
+  .mark {
+    width: 28px; height: 28px; border-radius: 8px;
+    background: linear-gradient(180deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.04) 100%);
+    border: 1px solid rgba(255,255,255,0.16); color: #fff;
+    display: grid; place-items: center; flex-shrink: 0;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.15);
   }
-  .nav-btn:hover { background: rgba(255,255,255,0.04); color: #fff; text-decoration: none; }
-  .nav-btn.active { background: rgba(56,189,248,0.12); border-color: rgba(56,189,248,0.35); color: #fff; font-weight: 600; }
-  .nav-cnt { font-family: var(--mono); font-size: 10.5px; padding: 1px 6px; border-radius: 99px; background: rgba(255,255,255,0.06); color: var(--muted); }
-  .nav-cnt.warn { background: rgba(251,113,133,0.18); color: var(--red); }
-  .nav-cnt.ok { background: rgba(52,211,153,0.16); color: var(--green); }
+  .brand-name { font-family: var(--mono); font-weight: 650; font-size: 0.9rem; letter-spacing: -0.02em; color: #fff; }
+  .back-lab {
+    font-family: var(--mono); font-size: 11px; color: var(--muted); text-decoration: none;
+    padding: 5px 10px; border-radius: 7px; border: 1px solid var(--border); background: rgba(255,255,255,0.02);
+    display: flex; align-items: center; justify-content: space-between; transition: all 0.14s;
+  }
+  .back-lab:hover { color: #fff; border-color: var(--border-hi); background: rgba(255,255,255,0.05); }
 
+  .cmd-trigger {
+    width: 100%;
+    background: linear-gradient(180deg, rgba(255,255,255,0.045) 0%, rgba(255,255,255,0.015) 100%);
+    border: 1px solid rgba(255,255,255,0.11);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.06), 0 4px 14px rgba(0,0,0,0.35);
+    color: var(--muted); border-radius: 9px; padding: 7px 10px;
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    font-size: 12.5px; cursor: pointer; transition: all 0.16s ease;
+  }
+  .cmd-trigger:hover {
+    border-color: rgba(255,255,255,0.24);
+    background: linear-gradient(180deg, rgba(255,255,255,0.07) 0%, rgba(255,255,255,0.03) 100%);
+    color: #fff;
+  }
+  .cmd-left { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+  .cmd-prompt { color: var(--dim); font-family: var(--mono); font-size: 12px; font-weight: 700; }
+  .cmd-trigger:hover .cmd-prompt { color: var(--blue); }
+  .kbd-pair { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; }
+  .kbd {
+    font-family: var(--mono); font-size: 10px; font-weight: 600; line-height: 1;
+    padding: 3px 5px; border-radius: 5px;
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12);
+    border-bottom-width: 2px; color: #d4d4d8;
+  }
+
+  .nav-group-lbl {
+    font-size: 10px; text-transform: uppercase; letter-spacing: 0.085em;
+    color: var(--dim); padding: 0 9px; margin-bottom: 4px; font-weight: 650;
+  }
+  .nav-list { display: flex; flex-direction: column; gap: 1.5px; }
+  .nav-btn {
+    width: 100%; text-align: left; background: transparent; border: none; color: var(--muted);
+    padding: 6.5px 9px; border-radius: 7px; font-size: 12.7px; font-weight: 500;
+    cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    text-decoration: none; transition: background 0.12s, color 0.12s;
+  }
+  .nav-btn:hover { background: rgba(255,255,255,0.05); color: var(--text); }
+  .nav-btn.active { background: rgba(255,255,255,0.09); color: #fff; font-weight: 600; }
+  .nav-lbl { display: inline-flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nav-count { font-family: var(--mono); font-size: 10.5px; color: var(--dim); flex-shrink: 0; }
+
+  .sidebar-foot {
+    margin-top: auto; padding: 9px 10px; border-radius: 9px; background: var(--surface);
+    border: 1px solid var(--border); font-size: 12px; display: flex; align-items: center; gap: 9px;
+  }
+  .avatar {
+    width: 25px; height: 25px; border-radius: 99px; background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+    display: grid; place-items: center; font-size: 10.5px; font-weight: 700; flex-shrink: 0;
+  }
+
+  /* Main Area */
   .main { display: flex; flex-direction: column; min-width: 0; }
   .topbar {
-    position: sticky; top: 0; z-index: 20;
-    background: rgba(7, 9, 15, 0.88); backdrop-filter: blur(10px);
-    border-bottom: 1px solid var(--border); padding: 10px 20px;
-    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    position: sticky; top: 0; z-index: 40;
+    background: rgba(5, 5, 7, 0.85); backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+    padding: 13px 26px; display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap;
   }
-  .page-h { font-size: 15px; font-weight: 700; color: #fff; display: flex; align-items: center; gap: 10px; }
-  .content { padding: 18px 20px 36px; max-width: 1560px; width: 100%; }
-
-  .view-sec { display: none; }
-  .view-sec.active { display: block; }
-
-  .card { background: var(--bg-1); border: 1px solid var(--border); border-radius: 10px; }
-  .card-pad { padding: 14px 16px; }
-  .sec-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); display: flex; align-items: center; gap: 7px; }
-  .grid-kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px; margin-bottom: 14px; }
-  .kpi { background: var(--bg-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
-  .kpi-k { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--dim); display: flex; justify-content: space-between; }
-  .kpi-v { font-size: 22px; font-weight: 800; font-family: var(--mono); color: #fff; margin-top: 4px; }
-  .kpi-s { font-size: 11px; color: var(--muted); margin-top: 2px; }
-  .kpi.warn { border-color: rgba(251,113,133,0.45); }
-
-  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 14px; }
-  .grid-vm { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
-
-  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
-  .dot.ok { background: var(--green); box-shadow: 0 0 6px var(--green); }
-  .dot.err { background: var(--red); box-shadow: 0 0 6px var(--red); }
-  .dot.warn { background: var(--amber); }
-  .dot.purple { background: var(--purple); }
-
-  .pill {
-    display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 10.5px; font-weight: 600;
-    padding: 2px 8px; border-radius: 99px; border: 1px solid var(--border); background: var(--bg-2); color: var(--text); white-space: nowrap;
-  }
-  .pill.ok { border-color: rgba(52,211,153,0.38); color: #6ee7b7; background: rgba(16,185,129,0.12); }
-  .pill.warn { border-color: rgba(251,191,36,0.4); color: #fde68a; background: rgba(245,158,11,0.12); }
-  .pill.err, .pill.critical, .pill.high { border-color: rgba(251,113,133,0.45); color: #fda4af; background: rgba(244,63,94,0.13); }
-  .pill.purple { border-color: rgba(192,132,252,0.45); color: #d8b4fe; background: rgba(168,85,247,0.13); }
-  .pill.blue, .pill.medium { border-color: rgba(56,189,248,0.4); color: #7dd3fc; background: rgba(14,165,233,0.12); }
+  .page-title { font-size: 0.96rem; font-weight: 600; letter-spacing: -0.01em; display: flex; align-items: center; gap: 10px; }
+  .sync-meta { font-family: var(--mono); font-size: 11px; color: var(--dim); }
+  .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
   .btn {
-    display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 7px;
-    border: 1px solid var(--border); background: var(--bg-2); color: var(--text);
-    font-size: 12px; font-weight: 600; cursor: pointer; font-family: var(--sans); white-space: nowrap;
-    transition: border-color 0.14s, background 0.14s;
+    background: var(--surface); border: 1px solid var(--border); color: var(--text);
+    border-radius: 7px; padding: 6px 11px; font-size: 12.5px; font-weight: 500;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: all 0.14s;
+    text-decoration: none;
   }
-  .btn:hover:not(:disabled) { border-color: var(--border-hi); background: var(--bg-3); color: #fff; text-decoration: none; }
-  .btn:disabled { opacity: 0.45; cursor: wait; }
-  .btn.primary { border-color: rgba(56,189,248,0.5); background: rgba(14,165,233,0.18); color: #e0f2fe; }
-  .btn.purple { border-color: rgba(192,132,252,0.5); background: rgba(168,85,247,0.18); color: #f3e8ff; }
-  .btn.ok { border-color: rgba(52,211,153,0.45); background: rgba(16,185,129,0.15); color: #a7f3d0; }
-  .btn.danger { border-color: rgba(251,113,133,0.45); background: rgba(244,63,94,0.15); color: #fecdd3; }
-  .btn.sm { padding: 3px 8px; font-size: 11px; }
+  .btn:hover { border-color: var(--border-hi); background: var(--surface-2); }
+  .btn.primary { background: #fff; color: #050507; border-color: #fff; font-weight: 600; }
+  .btn.primary:hover { opacity: 0.9; }
+  .btn.sm { padding: 4px 8px; font-size: 11.5px; }
+  .btn.xs { padding: 3px 7px; font-size: 11px; border-radius: 6px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; background: var(--dim); flex-shrink: 0; }
+  .dot.ok { background: var(--green); box-shadow: 0 0 8px rgba(74,222,128,0.65); }
+  .dot.warn { background: var(--amber); box-shadow: 0 0 7px rgba(251,191,36,0.5); }
+  .dot.err { background: var(--red); }
 
-  input.inp, select.sel, textarea.txt {
-    background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 7px;
-    padding: 6px 10px; font-size: 12px; font-family: var(--sans); outline: none;
+  .content { padding: 24px 26px 48px; max-width: 1420px; width: 100%; }
+
+  /* KPI Strip */
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .kpi {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 15px 17px;
+    display: flex; flex-direction: column; gap: 3px;
   }
-  input.inp:focus, select.sel:focus, textarea.txt:focus { border-color: var(--border-hi); }
+  .kpi-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .kpi-lbl { font-size: 11.5px; color: var(--dim); font-weight: 550; }
+  .kpi-link { font-family: var(--mono); font-size: 10.5px; color: var(--blue); text-decoration: none; }
+  .kpi-link:hover { text-decoration: underline; }
+  .kpi-val { font-size: 1.58rem; font-weight: 680; letter-spacing: -0.03em; margin: 3px 0 2px; font-variant-numeric: tabular-nums; }
+  .kpi-sub { font-size: 11.8px; color: var(--muted); }
 
-  table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  th { text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--dim); padding: 9px 12px; border-bottom: 1px solid var(--border); }
-  td { padding: 9px 12px; border-bottom: 1px solid rgba(148,163,184,0.08); vertical-align: top; }
-  tr.clickable { cursor: pointer; }
-  tr.clickable:hover td { background: rgba(56,189,248,0.06); }
+  /* Section */
+  .view-sec { display: none; }
+  .view-sec.active { display: block; }
+  .sec-title { font-size: 12px; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: 0.065em; margin: 0; }
 
-  .sensor-strip { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 14px; }
-  .sensor-chip {
-    display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 8px;
-    background: var(--bg-1); border: 1px solid var(--border); font-size: 11.5px; font-family: var(--mono);
+  /* Interactive Topology Map */
+  .topo-shell {
+    position: relative;
+    background:
+      radial-gradient(640px 260px at 18% 50%, rgba(96, 165, 250, 0.06), transparent 70%),
+      radial-gradient(620px 320px at 84% 50%, rgba(74, 222, 128, 0.055), transparent 70%),
+      radial-gradient(rgba(255,255,255,0.045) 1px, transparent 1px),
+      var(--surface);
+    background-size: auto, auto, 22px 22px, auto;
+    border: 1px solid var(--border); border-radius: 14px;
+    padding: 18px 20px 22px; margin-bottom: 16px; overflow: hidden;
   }
-  .sensor-chip.down { border-color: rgba(251,113,133,0.55); background: rgba(244,63,94,0.08); }
-
-  .mitre-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 10px; }
-  .mitre-col { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
-  .mitre-tile {
-    padding: 6px 8px; margin-bottom: 6px; border-radius: 6px; cursor: pointer;
-    border: 1px solid var(--border); background: rgba(255,255,255,0.03); transition: border-color 0.14s, transform 0.1s;
+  .topo-head {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+    margin-bottom: 16px; position: relative; z-index: 2;
   }
-  .mitre-tile:hover { border-color: var(--blue); transform: translateY(-1px); }
-  .mitre-tile.verified { background: rgba(52,211,153,0.12); border-color: rgba(52,211,153,0.42); }
-  .mitre-tile.network_only { background: rgba(251,191,36,0.10); border-color: rgba(251,191,36,0.42); }
-  .mitre-tile.telemetry_only { background: rgba(56,189,248,0.10); border-color: rgba(56,189,248,0.38); }
-  .mitre-tile.missed { background: rgba(251,113,133,0.12); border-color: rgba(251,113,133,0.45); }
+  .topo-legend { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .topo-legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .leg-line { width: 14px; height: 2px; border-radius: 2px; display: inline-block; }
 
-  .drawer-bg {
-    position: fixed; inset: 0; background: rgba(0,0,0,0.62); z-index: 90; display: none; justify-content: flex-end;
+  .topo-stage {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(245px, 1.05fr) minmax(245px, 1.05fr) minmax(300px, 1.35fr);
+    gap: 48px;
+    align-items: center;
   }
-  .drawer-bg.open { display: flex; }
-  .drawer {
-    width: min(640px, 95vw); height: 100vh; background: var(--bg-1); border-left: 1px solid var(--border);
-    padding: 18px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px;
+  @media (max-width: 1180px) {
+    .topo-stage { grid-template-columns: 1fr; gap: 18px; }
+    .topo-svg { display: none; }
   }
-  .code-box {
-    background: var(--bg); border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px;
-    font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; word-break: break-word; color: #cbd5e1;
+  .topo-svg {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    pointer-events: none; z-index: 1; overflow: visible;
   }
-  .layer-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .layer-box { background: var(--bg); border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; }
-  .layer-box.hit { border-color: rgba(52,211,153,0.45); background: rgba(16,185,129,0.08); }
-  .layer-box.miss { border-color: rgba(251,113,133,0.3); }
+  .topo-col {
+    display: flex; flex-direction: column; gap: 11px; position: relative; z-index: 2;
+  }
+  .topo-tier-lbl {
+    font-family: var(--mono); font-size: 10px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.09em; color: var(--dim); display: flex; justify-content: space-between; align-items: center;
+    padding: 0 2px;
+  }
 
-  .chat-log { display: flex; flex-direction: column; gap: 10px; max-height: 360px; overflow-y: auto; padding: 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
-  .chat-msg { padding: 8px 11px; border-radius: 8px; font-size: 12.5px; white-space: pre-wrap; }
-  .chat-msg.user { background: rgba(56,189,248,0.14); border: 1px solid rgba(56,189,248,0.3); align-self: flex-end; max-width: 85%; }
-  .chat-msg.ai { background: var(--bg-2); border: 1px solid var(--border); align-self: flex-start; max-width: 95%; }
+  .t-node {
+    background: rgba(9, 10, 15, 0.92);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 11px; padding: 13px 14px;
+    display: flex; flex-direction: column; gap: 9px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.06), 0 10px 28px rgba(0,0,0,0.45);
+    transition: border-color 0.16s, transform 0.16s, box-shadow 0.16s;
+  }
+  .t-node:hover {
+    border-color: rgba(255,255,255,0.24);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.1), 0 14px 32px rgba(0,0,0,0.6);
+  }
+  .t-node.accent-blue { border-color: rgba(96, 165, 250, 0.25); }
+  .t-node.accent-blue:hover { border-color: rgba(96, 165, 250, 0.5); }
+  .t-node.accent-purple { border-color: rgba(192, 132, 252, 0.28); }
+  .t-node.accent-purple:hover { border-color: rgba(192, 132, 252, 0.55); }
+  .t-node.accent-green { border-color: rgba(74, 222, 128, 0.24); }
+  .t-node.accent-green:hover { border-color: rgba(74, 222, 128, 0.5); }
 
-  .bar-t { height: 5px; background: rgba(148,163,184,0.14); border-radius: 99px; overflow: hidden; margin-top: 4px; }
-  .bar-f { height: 100%; background: linear-gradient(90deg, var(--blue), var(--cyan)); border-radius: 99px; }
+  .t-node-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .t-node-title { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 13.5px; color: #fff; }
+  .t-node-ip { font-family: var(--mono); font-size: 10.8px; color: var(--dim); margin-top: 2px; }
+  .t-node-sub { font-size: 11.8px; color: var(--muted); line-height: 1.38; }
+
+  .chip-row { display: flex; flex-wrap: wrap; gap: 5px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-family: var(--mono); font-size: 10.6px; color: #e4e4e7;
+    background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.09);
+    padding: 3.5px 7.5px; border-radius: 6px; text-decoration: none; cursor: pointer;
+    transition: all 0.13s;
+  }
+  .chip:hover { background: rgba(255,255,255,0.1); border-color: rgba(255,255,255,0.24); color: #fff; }
+  .chip.static { cursor: default; color: var(--muted); background: rgba(255,255,255,0.025); }
+  .chip.static:hover { background: rgba(255,255,255,0.025); border-color: rgba(255,255,255,0.09); color: var(--muted); }
+  .chip.grr { border-color: rgba(74,222,128,0.28); color: #bbf7d0; background: rgba(74,222,128,0.08); }
+  .chip.grr:hover { border-color: rgba(74,222,128,0.55); background: rgba(74,222,128,0.16); color: #fff; }
+  .chip.rdp { border-color: rgba(96,165,250,0.28); color: #bfdbfe; background: rgba(96,165,250,0.08); }
+  .chip.rdp:hover { border-color: rgba(96,165,250,0.55); background: rgba(96,165,250,0.16); color: #fff; }
+
+  .bridge-box {
+    background: rgba(13, 15, 23, 0.95);
+    border: 1px dashed rgba(251, 191, 36, 0.35);
+    border-radius: 10px; padding: 10px 12px;
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .bridge-box.airgap { border-color: rgba(74, 222, 128, 0.4); }
+  .bridge-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+
+  .vm-node {
+    padding: 11px 13px; gap: 7px;
+  }
+  .vm-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .t-bar { display: flex; gap: 10px; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+
+  @keyframes dashFlow {
+    from { stroke-dashoffset: 24; }
+    to { stroke-dashoffset: 0; }
+  }
+  .flow-line { stroke-dasharray: 5 7; animation: dashFlow 1.6s linear infinite; }
+  .flow-line-slow { stroke-dasharray: 4 8; animation: dashFlow 2.4s linear infinite; }
+
+  /* Surfaces & Secondary Stats */
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; overflow: hidden; }
+  .card-pad { padding: 16px 18px; }
+  .split-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 980px) { .split-2 { grid-template-columns: 1fr; } }
+
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th {
+    text-align: left; font-size: 11px; font-weight: 600; color: var(--dim);
+    text-transform: uppercase; letter-spacing: 0.06em; padding: 10px 14px;
+    border-bottom: 1px solid var(--border); background: rgba(255,255,255,0.015);
+  }
+  td { padding: 10px 14px; border-bottom: 1px solid rgba(255,255,255,0.045); vertical-align: top; }
+  tr:last-child td { border-bottom: none; }
+  .mono { font-family: var(--mono); }
+
+  .sev-pill {
+    font-family: var(--mono); font-size: 11px; font-weight: 600;
+    padding: 3px 8px; border-radius: 6px; display: inline-flex; align-items: center; gap: 5px;
+  }
+  .sev-critical { background: rgba(248,113,113,0.14); color: #fca5a5; border: 1px solid rgba(248,113,113,0.22); }
+  .sev-high { background: rgba(251,191,36,0.13); color: #fde68a; border: 1px solid rgba(251,191,36,0.22); }
+  .sev-medium { background: rgba(96,165,250,0.13); color: #93c5fd; border: 1px solid rgba(96,165,250,0.22); }
+  .sev-low { background: rgba(161,161,170,0.12); color: #d4d4d8; border: 1px solid rgba(161,161,170,0.2); }
+
+  /* Endpoints & GRR DFIR */
+  .ep-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+  .ep-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .ep-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .grr-flows { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.06); }
+  .grr-flow-row {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    font-size: 11.5px; padding: 4px 6px; border-radius: 6px; background: rgba(255,255,255,0.025);
+  }
+  .grr-flow-row:hover { background: rgba(255,255,255,0.055); }
+  .pill { font-family: var(--mono); font-size: 10.8px; padding: 2px 7px; border-radius: 5px; background: rgba(255,255,255,0.05); color: var(--muted); display: inline-flex; align-items: center; gap: 5px; }
+  .pill.ok { color: #86efac; background: rgba(74,222,128,0.1); }
+  .pill.warn { color: #fde68a; background: rgba(251,191,36,0.12); }
+
+  /* Sparkline */
+  .spark { display: flex; align-items: flex-end; gap: 3px; height: 46px; padding-top: 6px; }
+  .spark-b { flex: 1; background: rgba(255,255,255,0.2); border-radius: 2px; min-height: 3px; }
+  .spark-b.hi { background: #fff; }
+
+  /* Pipelines & Hosts */
+  .pipe-row { display: flex; flex-wrap: wrap; gap: 7px; }
+  .host-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+  .app-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .bar-t { height: 5px; background: rgba(255,255,255,0.08); border-radius: 99px; overflow: hidden; margin-top: 4px; }
+  .bar-f { height: 100%; background: #fff; border-radius: 99px; }
+
+  /* Command Palette & Modal */
+  .overlay {
+    position: fixed; inset: 0; background: rgba(3, 4, 7, 0.74); backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    display: none; place-items: start center; padding-top: 11vh; z-index: 2000;
+  }
+  .overlay.open { display: grid; animation: palFade 0.12s ease-out; }
+  @keyframes palFade { from { opacity: 0; } to { opacity: 1; } }
+  .palette {
+    width: min(650px, 92vw);
+    background: rgba(11, 12, 18, 0.96);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 14px; overflow: hidden;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.1), 0 28px 80px rgba(0,0,0,0.82), 0 0 0 1px rgba(0,0,0,0.5);
+  }
+  .pal-head {
+    display: flex; align-items: center; gap: 11px; padding: 0 16px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+    background: linear-gradient(180deg, rgba(255,255,255,0.03) 0%, transparent 100%);
+  }
+  .pal-prompt { font-family: var(--mono); font-size: 13px; font-weight: 700; color: var(--blue); flex-shrink: 0; }
+  .pal-in { flex: 1; background: transparent; border: none; color: #fff; padding: 15px 0; font-size: 14.5px; outline: none; font-family: var(--sans); }
+  .pal-in::placeholder { color: var(--dim); }
+  .pal-count { font-family: var(--mono); font-size: 10.5px; color: var(--dim); padding: 2px 7px; border-radius: 99px; background: rgba(255,255,255,0.05); }
+  .pal-list { max-height: 390px; overflow-y: auto; padding: 8px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.16) transparent; }
+  .pal-list::-webkit-scrollbar, .sidebar::-webkit-scrollbar { width: 6px; }
+  .pal-list::-webkit-scrollbar-track, .sidebar::-webkit-scrollbar-track { background: transparent; }
+  .pal-list::-webkit-scrollbar-thumb, .sidebar::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); border-radius: 99px; }
+  .pal-group { font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--dim); padding: 8px 10px 4px; }
+  .pal-group:first-child { padding-top: 4px; }
+  .pal-item {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    padding: 9px 11px; border-radius: 8px; cursor: pointer;
+    text-decoration: none; color: var(--text); font-size: 13px;
+    border: 1px solid transparent; transition: background 0.1s, border-color 0.1s;
+  }
+  .pal-item:hover, .pal-item.sel { background: rgba(255,255,255,0.075); border-color: rgba(255,255,255,0.1); }
+  .pal-item-l { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .pal-ico {
+    width: 24px; height: 24px; border-radius: 6px;
+    background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08);
+    display: grid; place-items: center; color: var(--muted); flex-shrink: 0;
+  }
+  .pal-item.sel .pal-ico { color: #fff; background: rgba(96,165,250,0.15); border-color: rgba(96,165,250,0.35); }
+  .pal-title { font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pal-item-r { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .pal-sub { font-family: var(--mono); font-size: 11px; color: var(--dim); }
+  .pal-ret { opacity: 0; transition: opacity 0.1s; }
+  .pal-item.sel .pal-ret { opacity: 1; }
+  .pal-foot {
+    padding: 9px 14px; border-top: 1px solid rgba(255,255,255,0.07);
+    background: rgba(0,0,0,0.28); display: flex; justify-content: space-between; align-items: center;
+    font-size: 11px; color: var(--dim);
+  }
+  .pal-hints { display: flex; align-items: center; gap: 12px; }
+  .pal-hints span { display: inline-flex; align-items: center; gap: 5px; }
 
   .toast {
-    position: fixed; right: 18px; bottom: 18px; z-index: 200; background: var(--bg-2); border: 1px solid var(--border-hi);
-    border-radius: 8px; padding: 9px 14px; font-size: 12px; color: #fff; display: none; box-shadow: 0 12px 32px rgba(0,0,0,0.55);
+    position: fixed; top: 18px; right: 20px; z-index: 3000; background: #14151f;
+    border: 1px solid var(--border-hi); color: #fff; padding: 10px 14px; border-radius: 9px;
+    font-size: 12.5px; display: none; box-shadow: 0 12px 32px rgba(0,0,0,0.6);
   }
   .toast.show { display: block; }
-  @media (max-width: 900px) { .shell { grid-template-columns: 1fr; } .side { position: static; height: auto; } }
 </style>
 </head>
 <body>
 <div class="shell">
-  <aside class="side">
+  <aside class="sidebar">
     <div class="brand">
-      <div class="brand-title"><span class="brand-dot" id="global-dot"></span>Home SOC</div>
-      <span class="pill ok">v2</span>
+      <div class="mark" aria-hidden="true">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+        </svg>
+      </div>
+      <div class="brand-name">soc.frenzel.lol</div>
     </div>
 
+    <a class="back-lab" href="https://lab.frenzel.lol/">
+      <span>← HomeLab</span>
+      <span style="color:var(--dim)">lab.frenzel.lol</span>
+    </a>
+
+    <button class="cmd-trigger" id="open-cmd" type="button" title="Open Command Bar (Ctrl+K)">
+      <span class="cmd-left">
+        <span class="cmd-prompt">&gt;_</span>
+        <span>Command bar…</span>
+      </span>
+      <span class="kbd-pair"><span class="kbd">Ctrl</span><span class="kbd">K</span></span>
+    </button>
+
     <div>
-      <div class="nav-lbl">Command Center</div>
+      <div class="nav-group-lbl">Views</div>
       <div class="nav-list">
-        <button class="nav-btn active" data-view="overview"><span>Overview &amp; Range</span><span class="nav-cnt" id="nv-vms">—</span></button>
-        <button class="nav-btn" data-view="ir"><span>Alerts &amp; Cases</span><span class="nav-cnt" id="nv-alerts">—</span></button>
-        <button class="nav-btn" data-view="soar"><span>SOAR &amp; AI Workers</span><span class="nav-cnt" id="nv-runs">—</span></button>
-        <button class="nav-btn" data-view="purple"><span>Purple &amp; Learning</span><span class="nav-cnt" id="nv-bas">—</span></button>
-        <button class="nav-btn" data-view="dac"><span>Detection-as-Code</span><span class="nav-cnt" id="nv-dac">—</span></button>
-        <button class="nav-btn" data-view="dfir"><span>GRR DFIR &amp; Infra</span><span class="nav-cnt" id="nv-grr">—</span></button>
+        <button class="nav-btn active" data-view="overview"><span>Topology &amp; Stats</span><span class="nav-count" id="nv-vms">—</span></button>
+        <button class="nav-btn" data-view="endpoints"><span>GRR DFIR &amp; Endpoints</span><span class="nav-count" id="nv-grr">—</span></button>
+        <button class="nav-btn" data-view="purple"><span>PurpleForge &amp; ATT&amp;CK</span><span class="nav-count" id="nv-bas">—</span></button>
+        <button class="nav-btn" data-view="infra"><span>Pipelines &amp; Hosts</span><span class="nav-count" id="nv-pipes">—</span></button>
       </div>
     </div>
 
+    <div id="sidebar-apps-mount"></div>
+
     <div>
-      <div class="nav-lbl">3-Repo GitOps</div>
+      <div class="nav-group-lbl">GitOps Repos</div>
       <div class="nav-list">
-        <a class="nav-btn" href="https://github.com/PhilippFrenzel2005/homelab" target="_blank" rel="noopener"><span>homelab (Infra)</span><span class="nav-cnt">↗</span></a>
-        <a class="nav-btn" href="https://github.com/PhilippFrenzel2005/soc-detections" target="_blank" rel="noopener"><span>soc-detections (DaC)</span><span class="nav-cnt">↗</span></a>
-        <a class="nav-btn" href="https://github.com/PhilippFrenzel2005/purple-writeups" target="_blank" rel="noopener"><span>purple-writeups</span><span class="nav-cnt">↗</span></a>
+        <a class="nav-btn" href="https://github.com/PhilippFrenzel2005/homelab" target="_blank" rel="noopener" title="Homelab & SOC infrastructure repository">
+          <span class="nav-lbl"><span>homelab</span></span>
+          <span class="nav-count">↗</span>
+        </a>
+        <a class="nav-btn" href="https://github.com/PhilippFrenzel2005/soc-detections" target="_blank" rel="noopener" title="Sigma Detection-as-Code rules & CI">
+          <span class="nav-lbl"><span>soc-detections</span></span>
+          <span class="nav-count">↗</span>
+        </a>
+        <a class="nav-btn" href="https://github.com/PhilippFrenzel2005/purple-writeups" target="_blank" rel="noopener" title="PurpleForge BAS reports & purple-team writeups">
+          <span class="nav-lbl"><span>purple-writeups</span></span>
+          <span class="nav-count">↗</span>
+        </a>
       </div>
     </div>
 
-    <div id="apps-sidebar"></div>
+    <div class="sidebar-foot">
+      <div class="avatar">PF</div>
+      <div>
+        <div style="font-weight:600">philipp</div>
+        <div style="font-size:11px;color:var(--green)">Authelia SSO Active</div>
+      </div>
+    </div>
   </aside>
 
   <div class="main">
     <header class="topbar">
-      <div class="page-h">
-        <span id="view-title">Overview &amp; Cyber Range</span>
-        <span class="pill" id="sync-meta">Syncing…</span>
+      <div class="page-title">
+        <span id="view-heading">Topology &amp; Stats</span>
+        <span class="sync-meta" id="sync-meta">Syncing telemetry…</span>
       </div>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <button class="btn sm" id="btn-refresh">Refresh</button>
-        <a class="btn sm" href="https://elastic.frenzel.lol/app/security/alerts" target="_blank" rel="noopener">Kibana ↗</a>
-        <a class="btn sm" href="https://pcap.frenzel.lol/" target="_blank" rel="noopener">Arkime PCAP ↗</a>
-        <a class="btn sm" href="https://n8n.frenzel.lol/" target="_blank" rel="noopener">n8n ↗</a>
+      <div class="top-actions">
+        <button class="btn" id="btn-range" type="button"><span class="dot"></span> Range: —</button>
+        <button class="btn" id="btn-yara" type="button">Run YARA Hunt</button>
+        <button class="btn primary" id="btn-refresh" type="button">Refresh</button>
       </div>
     </header>
 
     <div class="content">
-      <!-- 1. OVERVIEW -->
+      <!-- OVERVIEW: STATS + LIVE INTERACTIVE VM TOPOLOGY -->
       <section class="view-sec active" id="view-overview">
-        <div class="sensor-strip" id="sensor-strip"></div>
-        <div class="grid-kpi" id="kpi-strip"></div>
-
-        <div class="card card-pad" style="margin-bottom:14px">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
-            <div class="sec-title">Isolated Cyber Range (`10.66.66.0/24` · `corp.soc.lab`)</div>
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-              <span class="pill" id="range-mode-pill">mode: —</span>
-              <button class="btn sm" onclick="setRangeMode('nat')">NAT Mode</button>
-              <button class="btn sm danger" onclick="setRangeMode('airgap')">Airgap Mode</button>
-              <select class="sel" id="snap-sel" style="padding:4px 8px;font-size:11.5px">
-                <option value="telemetry-v2-baseline">telemetry-v2-baseline</option>
-                <option value="ad-lab-baseline">ad-lab-baseline</option>
-                <option value="edr-baseline">edr-baseline</option>
-              </select>
-              <button class="btn sm primary" onclick="resetRangeSnapshot()">Reset Range Snapshot</button>
+        <div class="kpis">
+          <div class="kpi">
+            <div class="kpi-head">
+              <span class="kpi-lbl">Elastic SIEM</span>
+              <a class="kpi-link" href="https://elastic.frenzel.lol/app/security" target="_blank" rel="noopener">Kibana ↗</a>
             </div>
+            <div class="kpi-val" id="k-alerts">—</div>
+            <div class="kpi-sub" id="k-alerts-sub">Loading…</div>
           </div>
-          <div class="grid-vm" id="vm-grid"></div>
+          <div class="kpi">
+            <div class="kpi-head">
+              <span class="kpi-lbl">GRR Rapid Response</span>
+              <a class="kpi-link" href="https://grr.frenzel.lol/" target="_blank" rel="noopener">GRR UI ↗</a>
+            </div>
+            <div class="kpi-val" id="k-grr">—</div>
+            <div class="kpi-sub" id="k-grr-sub">Loading…</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-head">
+              <span class="kpi-lbl">ClickHouse OCSF</span>
+              <a class="kpi-link" href="https://detector.frenzel.lol/healthz" target="_blank" rel="noopener">Bus ↗</a>
+            </div>
+            <div class="kpi-val" id="k-ocsf">—</div>
+            <div class="kpi-sub" id="k-ocsf-sub">Loading…</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-head">
+              <span class="kpi-lbl">Cyber Range &amp; ATT&amp;CK</span>
+              <a class="kpi-link" href="https://range.frenzel.lol/guacamole/" target="_blank" rel="noopener">Guacamole ↗</a>
+            </div>
+            <div class="kpi-val" id="k-bas">—</div>
+            <div class="kpi-sub" id="k-gd-sub">Loading…</div>
+          </div>
         </div>
 
-        <div class="grid-2">
-          <div class="card card-pad">
-            <div class="sec-title" style="margin-bottom:10px">Recent Escalated Cases</div>
-            <div id="ov-cases"></div>
+        <!-- INTERACTIVE TOPOLOGY GRAPHIC -->
+        <div class="topo-shell">
+          <div class="topo-head">
+            <div>
+              <div class="sec-title" style="color:#fff">Homelab SOC Topology &amp; Cyber Range</div>
+              <div style="font-size:12px;color:var(--muted);margin-top:3px">Click any service, firewall bridge, or VM to open its console, GRR DFIR client, or live triage.</div>
+            </div>
+            <div class="topo-legend">
+              <span><i class="leg-line" style="background:var(--blue)"></i>SIEM / OCSF / Fleet</span>
+              <span><i class="leg-line" style="background:var(--green)"></i>GRR Fleetspeak / Range</span>
+              <span><i class="leg-line" style="background:var(--purple)"></i>Red / Purple Ops</span>
+            </div>
           </div>
-          <div class="card card-pad">
-            <div class="sec-title" style="margin-bottom:10px">Recent n8n SOAR Runs</div>
-            <div id="ov-runs"></div>
-          </div>
-        </div>
-      </section>
 
-      <!-- 2. ALERTS & CASES (IR DESK) -->
-      <section class="view-sec" id="view-ir">
-        <div id="approvals-banner" style="margin-bottom:14px"></div>
-        <div class="grid-2" style="margin-bottom:14px">
-          <div class="card card-pad">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-              <div class="sec-title">Incident Cases</div>
-              <button class="btn sm primary" onclick="promptNewCase()">+ New Case</button>
-            </div>
-            <div style="max-height:460px;overflow-y:auto">
-              <table>
-                <thead><tr><th>Case</th><th>Host</th><th>Status</th><th>AI Verdict</th><th>Priority</th></tr></thead>
-                <tbody id="ir-cases-body"></tbody>
-              </table>
-            </div>
-          </div>
-          <div class="card card-pad">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-              <div class="sec-title">Live Alert Queue</div>
-              <div style="display:flex;gap:6px">
-                <input class="inp" id="alert-q" placeholder="Filter host / rule / MITRE…" style="width:185px;padding:4px 8px" oninput="renderIR()" />
-                <select class="sel" id="alert-sev" style="padding:4px 8px" onchange="renderIR()">
-                  <option value="">All Sev</option>
-                  <option value="critical">Critical</option>
-                  <option value="high">High</option>
-                  <option value="medium">Medium</option>
-                  <option value="low">Low</option>
-                </select>
+          <div class="topo-stage" id="topo-stage">
+            <svg class="topo-svg" id="topo-svg" aria-hidden="true"></svg>
+
+            <!-- TIER 1: CONTROL PLANE (daybreak) -->
+            <div class="topo-col">
+              <div class="topo-tier-lbl"><span>Control Plane</span><span>LAN · Tailscale</span></div>
+
+              <div class="t-node accent-blue" id="node-daybreak">
+                <div class="t-node-top">
+                  <div>
+                    <div class="t-node-title"><span class="dot ok"></span>daybreak</div>
+                    <div class="t-node-ip">192.168.178.129 · 100.81.76.81</div>
+                  </div>
+                  <span class="pill ok">SOC Core</span>
+                </div>
+                <div class="t-bar" id="topo-daybreak-stats">RAM — · Disk —</div>
+                <div class="chip-row">
+                  <a class="chip" href="https://elastic.frenzel.lol/app/security" target="_blank" rel="noopener"><span class="dot" id="td-elastic"></span>Elastic ↗</a>
+                  <a class="chip grr" href="https://grr.frenzel.lol/" target="_blank" rel="noopener"><span class="dot" id="td-grr"></span>GRR DFIR ↗</a>
+                  <a class="chip" href="https://iris.frenzel.lol/" target="_blank" rel="noopener"><span class="dot" id="td-iris"></span>DFIR-IRIS ↗</a>
+                  <a class="chip" href="https://n8n.frenzel.lol/" target="_blank" rel="noopener"><span class="dot" id="td-n8n"></span>n8n SOAR ↗</a>
+                  <a class="chip" href="https://cti.frenzel.lol/" target="_blank" rel="noopener"><span class="dot" id="td-opencti"></span>OpenCTI ↗</a>
+                  <a class="chip" href="https://bh.frenzel.lol/" target="_blank" rel="noopener"><span class="dot" id="td-bloodhound"></span>BloodHound ↗</a>
+                  <a class="chip" href="https://caldera.frenzel.lol/" target="_blank" rel="noopener"><span class="dot" id="td-caldera"></span>Caldera ↗</a>
+                  <a class="chip" href="https://vectr.frenzel.lol/" target="_blank" rel="noopener"><span class="dot" id="td-vectr"></span>VECTR ↗</a>
+                </div>
+              </div>
+
+              <div class="t-node" id="node-ingress">
+                <div class="t-node-top">
+                  <div>
+                    <div class="t-node-title"><span class="dot ok"></span>jumphost-vps</div>
+                    <div class="t-node-ip">31.70.110.25 · Caddy + Authelia SSO</div>
+                  </div>
+                  <a class="chip" href="https://auth.frenzel.lol/" target="_blank" rel="noopener">SSO ↗</a>
+                </div>
+                <div class="t-node-sub">Public HTTPS ingress for all <code>*.frenzel.lol</code> consoles over Tailscale mesh.</div>
               </div>
             </div>
-            <div style="max-height:460px;overflow-y:auto">
-              <table>
-                <thead><tr><th>Alert</th><th>Host</th><th>Sev</th><th>Status</th><th>T1 AI</th></tr></thead>
-                <tbody id="ir-alerts-body"></tbody>
-              </table>
+
+            <!-- TIER 2: HYPERVISOR & WIRE-TAP BRIDGE (eclipse) -->
+            <div class="topo-col">
+              <div class="topo-tier-lbl"><span>Hypervisor &amp; Lakehouse</span><span>KVM · Bridge</span></div>
+
+              <div class="t-node accent-green" id="node-eclipse">
+                <div class="t-node-top">
+                  <div>
+                    <div class="t-node-title"><span class="dot ok"></span>eclipse</div>
+                    <div class="t-node-ip">192.168.178.130 · KVM / Data Store</div>
+                  </div>
+                  <span class="pill ok">Range Host</span>
+                </div>
+                <div class="t-bar" id="topo-eclipse-stats">RAM — · Disk —</div>
+                <div class="chip-row">
+                  <a class="chip" href="https://pcap.frenzel.lol/" target="_blank" rel="noopener"><span class="dot" id="td-arkime"></span>Arkime PCAP ↗</a>
+                  <a class="chip" href="https://cape.frenzel.lol/" target="_blank" rel="noopener"><span class="dot" id="td-cape"></span>CAPEv2 ↗</a>
+                  <a class="chip rdp" href="https://range.frenzel.lol/guacamole/" target="_blank" rel="noopener"><span class="dot" id="td-guacamole"></span>Guacamole ↗</a>
+                  <span class="chip static">Elasticsearch :9200</span>
+                  <span class="chip static">ClickHouse :8123</span>
+                  <span class="chip static">Suricata IDS</span>
+                </div>
+
+                <div class="bridge-box" id="node-bridge">
+                  <div class="bridge-top">
+                    <span class="mono" style="font-size:11px;font-weight:650;color:#fff">br-soc-range · 10.66.66.1/24</span>
+                    <button class="btn xs" type="button" id="topo-fw-btn" onclick="toggleRange()" title="Click to toggle NAT / AIRGAP">Firewall: —</button>
+                  </div>
+                  <div style="font-size:11px;color:var(--muted)">Isolated KVM bridge mirrored to Suricata IDS &amp; Arkime Full PCAP.</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- TIER 3: CYBER RANGE VMs -->
+            <div class="topo-col">
+              <div class="topo-tier-lbl"><span>Cyber Range VMs (10.66.66.0/24)</span><span id="topo-vm-count">—</span></div>
+              <div id="topo-vms" style="display:flex;flex-direction:column;gap:10px"></div>
             </div>
           </div>
         </div>
-      </section>
 
-      <!-- 3. SOAR & AI WORKERS -->
-      <section class="view-sec" id="view-soar">
-        <div class="grid-kpi" id="soar-kpis"></div>
-        <div class="grid-2" style="margin-bottom:14px">
+        <!-- COMPACT STATS ROW (NO ALERT LIST) -->
+        <div class="split-2">
           <div class="card card-pad">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:6px">
-              <div class="sec-title">SOC AI Analyst Worker (Tier-2 Coach)</div>
-              <span class="pill purple">DeepSeek · Live Context</span>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
+              <span class="sec-title">24h Alert Volume</span>
+              <span class="pal-sub" id="spark-sum">—</span>
             </div>
-            <div class="chat-log" id="ai-chat-log">
-              <div class="chat-msg ai">Ask me about open alerts, cases, KQL/ClickHouse hunting queries, Sigma rules, or purple-team detection gaps.</div>
-            </div>
-            <div style="display:flex;gap:8px;margin-top:10px">
-              <input class="inp" id="ai-chat-in" placeholder="e.g. Summarize open alerts and suggest our next Sigma rule…" style="flex:1" onkeydown="if(event.key==='Enter')sendAiChat()" />
-              <button class="btn primary" id="ai-chat-btn" onclick="sendAiChat()">Send</button>
-            </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
-              <span style="font-size:11px;color:var(--dim);align-self:center">Test T1 AI Triage (`n8n 07`):</span>
-              <button class="btn sm" onclick="simT1('kerberoast')">Simulate Kerberoast</button>
-              <button class="btn sm" onclick="simT1('dcsync')">Simulate DCSync</button>
-              <button class="btn sm" onclick="simT1('benign')">Simulate Benign FP</button>
-              <button class="btn sm" onclick="runYaraHunt()">Run YARA Hunt</button>
-            </div>
+            <div class="spark" id="ov-spark"></div>
+            <div class="pipe-row" id="sev-summary" style="margin-top:12px"></div>
           </div>
 
           <div class="card card-pad">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-              <div class="sec-title">n8n SOAR Automation Runs</div>
-              <a class="btn sm" href="https://n8n.frenzel.lol/" target="_blank" rel="noopener">Open n8n ↗</a>
+              <span class="sec-title">Telemetry &amp; eBPF Pipelines</span>
+              <button class="btn xs" type="button" onclick="switchView('infra')">Host Details →</button>
             </div>
-            <div style="max-height:430px;overflow-y:auto">
-              <table>
-                <thead><tr><th>Workflow</th><th>Status</th><th>Duration</th><th>When</th></tr></thead>
-                <tbody id="soar-runs-body"></tbody>
-              </table>
+            <div class="pipe-row" id="ov-pipes"></div>
+            <div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.06);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px;color:var(--muted)">
+              <span id="ov-storage-line">Google Drive Lakehouse: —</span>
+              <span id="ov-cases-line">DFIR-IRIS Cases: —</span>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- 4. PURPLE TEAM & LEARNING LAB -->
+      <!-- GRR DFIR & ENDPOINTS -->
+      <section class="view-sec" id="view-endpoints">
+        <div class="card card-pad" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <strong style="font-size:0.98rem">GRR Rapid Response (Fleetspeak DFIR)</strong>
+              <span class="pill ok" id="grr-banner-pill">Checking…</span>
+            </div>
+            <div style="font-size:12.5px;color:var(--muted);margin-top:4px">
+              Live remote forensics, process/socket enumeration, hardware/service inspection &amp; hunt flows across enrolled Home SOC endpoints.
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <a class="btn primary" id="grr-ui-link" href="https://grr.frenzel.lol/" target="_blank" rel="noopener">Open GRR Admin UI ↗</a>
+            <a class="btn" href="https://range.frenzel.lol/guacamole/" target="_blank" rel="noopener">Guacamole Range ↗</a>
+          </div>
+        </div>
+        <div class="ep-grid" id="ep-mount"></div>
+      </section>
+
+      <!-- PURPLE & MITRE -->
       <section class="view-sec" id="view-purple">
-        <div class="grid-2" style="margin-bottom:14px">
-          <div class="card card-pad">
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
-              <div>
-                <div class="sec-title">PurpleForge v2 Validation</div>
-                <div id="pf-summary" style="color:var(--muted);margin-top:4px">Loading latest run…</div>
-              </div>
-              <div style="display:flex;gap:6px">
-                <select id="pf-sel" class="sel">
-                  <option value="quick_smoke">Quick SOC Smoke (4)</option>
-                  <option value="ad_killchain_safe">AD Kill-Chain Safe (5)</option>
-                  <option value="windows_behavioral">Windows &amp; AD Behavioral (6)</option>
-                  <option value="linux_ebpf_exfil">Linux eBPF &amp; Exfil (2)</option>
-                  <option value="full_soc_validation">Full ATT&amp;CK Validation</option>
-                </select>
-                <button class="btn primary" id="pf-run" onclick="runPurpleCampaign()">Run</button>
-              </div>
-            </div>
-            <div id="pf-steps-mount"></div>
+        <div class="card card-pad" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+          <div>
+            <div class="sec-title">PurpleForge BAS Validation</div>
+            <div id="pf-summary" style="font-size:13px;color:var(--muted);margin-top:4px">Loading latest campaign…</div>
           </div>
-
-          <div class="card card-pad">
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
-              <div>
-                <div class="sec-title">Blind Blue-Team Drill Mode</div>
-                <div style="color:var(--muted);font-size:12px;margin-top:3px">Launch a hidden attack, investigate in Alerts/Kibana/Arkime/GRR, then reveal &amp; grade.</div>
-              </div>
-              <div style="display:flex;gap:6px">
-                <select id="drill-diff" class="sel">
-                  <option value="L1">L1 · Tier-1 Hunt</option>
-                  <option value="L2">L2 · AD Pivot</option>
-                  <option value="L3">L3 · Hybrid Kill-Chain</option>
-                </select>
-                <button class="btn purple" onclick="startBlindDrill()">Start Blind Drill</button>
-              </div>
-            </div>
-            <div id="drills-mount"></div>
+          <div style="display:flex;gap:8px">
+            <select id="pf-sel" class="btn">
+              <option value="quick_smoke">Quick SOC Smoke (4)</option>
+              <option value="ad_killchain_safe">AD Kill-Chain Safe (5)</option>
+              <option value="linux_ebpf_exfil">Linux eBPF &amp; Exfil (2)</option>
+              <option value="full_soc_validation">Full ATT&amp;CK Validation (7)</option>
+            </select>
+            <button class="btn primary" id="pf-run" type="button">Run Campaign</button>
           </div>
         </div>
-
-        <div class="card card-pad" style="margin-bottom:14px">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">
-            <div class="sec-title">MITRE ATT&amp;CK Coverage &amp; Learning Matrix (Click Any Technique for Attack Anatomy)</div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap">
-              <span class="pill ok">Verified Full</span>
-              <span class="pill warn">Network Only</span>
-              <span class="pill blue">Telemetry Only</span>
-              <span class="pill err">Missed</span>
-              <span class="pill">Untested</span>
-            </div>
-          </div>
-          <div class="mitre-grid" id="mitre-mount"></div>
-        </div>
-
         <div class="card card-pad">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-            <div class="sec-title">Purple-Team Exercise Writeups (`PhilippFrenzel2005/purple-writeups`)</div>
-            <a class="btn sm" href="https://github.com/PhilippFrenzel2005/purple-writeups" target="_blank" rel="noopener">Open Repo ↗</a>
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+            <div class="sec-title">MITRE ATT&amp;CK Detection Matrix</div>
+            <div class="topo-legend">
+              <span><i class="dot ok"></i>Verified</span>
+              <span><i class="dot warn"></i>Network-Only</span>
+              <span><i class="dot err"></i>Missed</span>
+              <span><i class="dot"></i>Untested</span>
+            </div>
           </div>
-          <div id="writeups-mount"></div>
+          <div id="mitre-mount" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px"></div>
         </div>
       </section>
 
-      <!-- 5. DETECTION-AS-CODE -->
-      <section class="view-sec" id="view-dac">
-        <div class="grid-2" style="margin-bottom:14px">
-          <div class="card card-pad">
-            <div class="sec-title" style="margin-bottom:8px">Authoring Workflow (`PhilippFrenzel2005/soc-detections`)</div>
-            <div class="code-box">cd /root/soc-detections
-uv run soc-dac new --slug ad_asrep_roast --title "AD AS-REP Roasting" --mitre T1558.004 --platform windows
-uv run soc-dac test &amp;&amp; uv run soc-dac coverage
-git add . &amp;&amp; git commit -m "feat(sigma): add AS-REP roasting rule" &amp;&amp; git push
-# -> GitHub Actions + daybreak runner auto-validates EQL &amp; deploys live to Kibana!</div>
-          </div>
-          <div class="card card-pad">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-              <div class="sec-title">Recent GitOps Auto-Deploys</div>
-              <a class="btn sm" href="https://github.com/PhilippFrenzel2005/soc-detections/actions" target="_blank" rel="noopener">Actions ↗</a>
-            </div>
-            <div id="dac-deploys-mount"></div>
-          </div>
-        </div>
-
-        <div class="card card-pad">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
-            <div class="sec-title">Sigma Rules Catalog (`soc-detections/sigma/`)</div>
-            <input class="inp" id="dac-q" placeholder="Filter rule / MITRE / platform…" style="width:220px;padding:4px 8px" oninput="renderDaC()" />
-          </div>
-          <table>
-            <thead><tr><th>Rule Title</th><th>Level</th><th>Logsource</th><th>MITRE</th><th>Links</th></tr></thead>
-            <tbody id="dac-rules-body"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- 6. GRR DFIR & INFRA -->
-      <section class="view-sec" id="view-dfir">
-        <div class="grid-vm" id="grr-mount" style="margin-bottom:14px"></div>
-        <div class="grid-2" style="margin-bottom:14px" id="hosts-mount"></div>
-        <div class="card card-pad">
-          <div class="sec-title" style="margin-bottom:10px">Elastic vs ClickHouse OCSF Ingestion Parity</div>
+      <!-- INFRA -->
+      <section class="view-sec" id="view-infra">
+        <div class="host-grid" id="hosts-mount" style="margin-bottom:14px"></div>
+        <div class="card">
+          <div class="card-pad" style="border-bottom:1px solid var(--border)"><span class="sec-title">Elastic vs ClickHouse OCSF Ingestion Parity</span></div>
           <table>
             <thead><tr><th>Host / Sensor</th><th>Elastic (24h)</th><th>ClickHouse OCSF</th><th>Latest UTC</th><th>Status</th></tr></thead>
             <tbody id="ingest-mount"></tbody>
@@ -450,17 +671,38 @@ git add . &amp;&amp; git commit -m "feat(sigma): add AS-REP roasting rule" &amp;
   </div>
 </div>
 
-<!-- Universal Slide-Over Drawer (Attack Anatomy / Alert Investigation / GRR Flow) -->
-<div class="drawer-bg" id="drawer-bg" onclick="if(event.target===this)closeDrawer()">
-  <div class="drawer">
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;border-bottom:1px solid var(--border);padding-bottom:12px">
-      <div>
-        <div style="font-size:15px;font-weight:700;color:#fff" id="dr-title">Details</div>
-        <div class="mono" style="font-size:11px;color:var(--muted);margin-top:3px" id="dr-sub"></div>
-      </div>
-      <button class="btn sm" onclick="closeDrawer()">Close ✕</button>
+<!-- Command Palette -->
+<div class="overlay" id="cmd-overlay">
+  <div class="palette" role="dialog" aria-modal="true" aria-label="Command Bar">
+    <div class="pal-head">
+      <span class="pal-prompt">&gt;_</span>
+      <input class="pal-in" id="pal-in" placeholder="Search SOC apps, VMs, GRR DFIR, or run actions…" autocomplete="off" spellcheck="false">
+      <span class="pal-count" id="pal-count">0</span>
+      <span class="kbd">ESC</span>
     </div>
-    <div id="dr-body" style="display:flex;flex-direction:column;gap:12px"></div>
+    <div class="pal-list" id="pal-list"></div>
+    <div class="pal-foot">
+      <div class="pal-hints">
+        <span><span class="kbd">↑</span><span class="kbd">↓</span> Navigate</span>
+        <span><span class="kbd">↵</span> Execute</span>
+        <span><span class="kbd">ESC</span> Close</span>
+      </div>
+      <span class="mono" id="pal-status" style="color:var(--green)">0-Click Authelia SSO</span>
+    </div>
+  </div>
+</div>
+
+<!-- GRR Flow Modal -->
+<div class="overlay" id="grr-overlay" style="padding-top:8vh">
+  <div class="palette" style="width:min(820px,94vw)">
+    <div style="padding:14px 18px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:10px">
+      <div><strong id="grr-title">GRR Flow</strong><div class="pal-sub" id="grr-sub">—</div></div>
+      <div style="display:flex;gap:8px">
+        <a class="btn sm" id="grr-modal-open" href="https://grr.frenzel.lol/" target="_blank" rel="noopener">Open in GRR ↗</a>
+        <button class="btn sm" id="grr-close" type="button">Close</button>
+      </div>
+    </div>
+    <div id="grr-body" style="padding:16px 18px;max-height:65vh;overflow:auto;font-size:12.5px">Loading…</div>
   </div>
 </div>
 
@@ -469,633 +711,523 @@ git add . &amp;&amp; git commit -m "feat(sigma): add AS-REP roasting rule" &amp;
 <script src="/soc-core.js"></script>
 <script>
 const C = window.SocCore;
-let S = { status: null, ops: null, desk: null, view: 'overview', grrTimer: null };
-
-const VIEW_TITLES = {
-  overview: 'Overview & Cyber Range',
-  ir: 'Alerts, Cases & T2 Approvals',
-  soar: 'n8n SOAR & AI Workers',
-  purple: 'Purple Team & Learning Lab',
-  dac: 'Detection-as-Code Studio',
-  dfir: 'GRR DFIR & Infrastructure',
-};
+let state = { status: null, ops: null, rangeMode: 'unknown' };
+let grrTimer = null;
 
 function toast(msg) {
   const el = document.getElementById('toast');
-  el.textContent = msg;
-  el.classList.add('show');
-  clearTimeout(el._t);
-  el._t = setTimeout(() => el.classList.remove('show'), 3800);
+  el.textContent = msg; el.classList.add('show');
+  setTimeout(() => el.classList.remove('show'), 3600);
 }
 
-function openDrawer(title, sub, html) {
-  clearInterval(S.grrTimer);
-  document.getElementById('dr-title').textContent = title;
-  document.getElementById('dr-sub').textContent = sub || '';
-  document.getElementById('dr-body').innerHTML = html;
-  document.getElementById('drawer-bg').classList.add('open');
-}
-function closeDrawer() {
-  clearInterval(S.grrTimer);
-  document.getElementById('drawer-bg').classList.remove('open');
-}
+const VIEW_TITLES = {
+  overview: 'Topology & Stats',
+  endpoints: 'GRR DFIR & Endpoints',
+  purple: 'PurpleForge BAS & MITRE ATT&CK',
+  infra: 'Pipelines & Server Telemetry',
+};
+const HASH_ALIASES = { grr: 'endpoints', dfir: 'endpoints', soc: 'overview', topology: 'overview' };
 
-function switchView(v) {
-  if (!VIEW_TITLES[v]) return;
-  S.view = v;
-  document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === v));
-  document.querySelectorAll('.view-sec').forEach(s => s.classList.toggle('active', s.id === 'view-' + v));
-  document.getElementById('view-title').textContent = VIEW_TITLES[v];
-  history.replaceState(null, '', '#' + v);
+function resolveHashView() {
+  const raw = (location.hash || '').replace(/^#/, '').trim().toLowerCase();
+  const mapped = HASH_ALIASES[raw] || raw;
+  return VIEW_TITLES[mapped] ? mapped : 'overview';
 }
 
-document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.addEventListener('click', () => switchView(b.dataset.view)));
-document.getElementById('btn-refresh').addEventListener('click', () => loadAll(true));
-window.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
-
-async function loadAll(force = false) {
-  try {
-    const qs = force ? '?force=1' : '';
-    const [stR, opsR, deskR] = await Promise.all([
-      fetch('/api/status' + qs, { cache: 'no-store' }),
-      fetch('/api/ops' + qs, { cache: 'no-store' }),
-      fetch('/api/wb/desk', { cache: 'no-store' }),
-    ]);
-    if (stR.ok) S.status = await stR.json();
-    if (opsR.ok) S.ops = await opsR.json();
-    if (deskR.ok) S.desk = await deskR.json();
-    renderAll();
-  } catch (e) {
-    toast('Sync error: ' + e.message);
+function switchView(v, updateHash = true) {
+  const target = VIEW_TITLES[v] ? v : 'overview';
+  document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === target));
+  document.querySelectorAll('.view-sec').forEach(s => s.classList.toggle('active', s.id === 'view-' + target));
+  document.getElementById('view-heading').textContent = VIEW_TITLES[target];
+  if (updateHash && location.hash !== '#' + target) {
+    history.replaceState(null, '', '#' + target);
   }
+  if (target === 'overview') requestAnimationFrame(drawTopologyLinks);
 }
+document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.addEventListener('click', () => switchView(b.dataset.view)));
+window.addEventListener('hashchange', () => switchView(resolveHashView(), false));
 
-function renderSidebarApps() {
-  const svcs = S.status?.services || {};
-  const groups = {};
-  C.SOC_APPS.forEach(a => (groups[a.group] = groups[a.group] || []).push(a));
-  document.getElementById('apps-sidebar').innerHTML = Object.entries(groups).map(([g, list]) => `
-    <div style="margin-bottom:10px">
-      <div class="nav-lbl">${C.esc(g)}</div>
+function renderSidebarApps(s) {
+  const groups = [...new Set(C.SOC_APPS.map(a => a.group))];
+  document.getElementById('sidebar-apps-mount').innerHTML = groups.map(g => `
+    <div style="margin-bottom:12px">
+      <div class="nav-group-lbl">${C.esc(g)}</div>
       <div class="nav-list">
-        ${list.map(a => {
-          const ok = C.appOnline(a, svcs);
+        ${C.SOC_APPS.filter(a => a.group === g).map(a => {
+          const ok = C.appOnline(a, s);
           return `<a class="nav-btn" href="${a.url}" target="_blank" rel="noopener" title="${C.esc(a.desc)}">
-            <span style="display:flex;align-items:center;gap:7px"><span class="dot ${ok?'ok':'err'}"></span>${C.esc(a.short)}</span>
-            <span class="nav-cnt">↗</span>
+            <span class="nav-lbl"><span class="dot ${ok ? 'ok' : 'err'}"></span><span>${C.esc(a.short)}</span></span>
+            <span class="nav-count">↗</span>
           </a>`;
         }).join('')}
       </div>
     </div>`).join('');
 }
 
-function renderOverview() {
-  const svcs = S.status?.services || {};
-  const rng = S.status?.range || {};
-  const desk = S.desk || {};
-  const ops = S.ops || {};
+function drawTopologyLinks() {
+  const stage = document.getElementById('topo-stage');
+  const svg = document.getElementById('topo-svg');
+  if (!stage || !svg || window.innerWidth <= 1180) { if (svg) svg.innerHTML = ''; return; }
+  const sr = stage.getBoundingClientRect();
+  if (!sr.width || !sr.height) return;
 
-  const sensors = [
-    ['Elastic SIEM', svcs.elastic?.ok, `${C.fmt(svcs.elastic?.rules_count)} rules`],
-    ['Arkime PCAP', svcs.arkime?.ok, svcs.arkime?.capture_ok ? 'capturing' : 'CAPTURE DOWN'],
-    ['ClickHouse OCSF', svcs.clickhouse?.ok, `${C.fmt(svcs.clickhouse?.ocsf_events)} ev`],
-    ['Detector Bus', svcs.detector_bus?.ok, `${C.fmt(svcs.detector_bus?.recent_verdicts)} vrd`],
-    ['GRR DFIR', svcs.grr?.ok, `${svcs.grr?.online_count??0}/${svcs.grr?.clients_count??0} online`],
-    ['n8n SOAR', svcs.n8n?.ok, `${svcs.n8n?.active_workflows??0}/${svcs.n8n?.total_workflows??0} active`],
-    ['Postgres Ops', svcs.nocobase?.ok, 'direct DB'],
-  ];
-  document.getElementById('sensor-strip').innerHTML = sensors.map(([name, ok, meta]) => `
-    <div class="sensor-chip ${ok ? '' : 'down'}">
-      <span class="dot ${ok ? 'ok' : 'err'}"></span>
-      <strong>${C.esc(name)}</strong>
-      <span style="color:var(--muted)">${C.esc(meta)}</span>
-    </div>`).join('');
+  const anchor = (el, side, yFrac = 0.5) => {
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const x = side === 'right' ? (r.right - sr.left) : side === 'left' ? (r.left - sr.left) : (r.left + r.width / 2 - sr.left);
+    const y = (r.top + r.height * yFrac) - sr.top;
+    return { x, y };
+  };
 
-  const pendingApp = (desk.approvals || []).filter(a => a.status === 'pending_approval').length;
-  const openCases = (desk.cases || []).filter(c => c.status !== 'closed').length;
-  const latestPf = ops.purple?.latest_run;
-  const latestDeploy = (desk.dac_deploys || [])[0];
+  const bezier = (a, b, color, cls = 'flow-line', opacity = 0.72) => {
+    if (!a || !b) return '';
+    const dx = Math.max(36, Math.abs(b.x - a.x) * 0.52);
+    const d = `M ${a.x.toFixed(1)} ${a.y.toFixed(1)} C ${(a.x + dx).toFixed(1)} ${a.y.toFixed(1)}, ${(b.x - dx).toFixed(1)} ${b.y.toFixed(1)}, ${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
+    return `
+      <path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-opacity="${(opacity * 0.28).toFixed(2)}" />
+      <path d="${d}" fill="none" stroke="${color}" stroke-width="1.8" stroke-opacity="${opacity}" class="${cls}" />
+      <circle cx="${a.x.toFixed(1)}" cy="${a.y.toFixed(1)}" r="3.2" fill="${color}" />
+      <circle cx="${b.x.toFixed(1)}" cy="${b.y.toFixed(1)}" r="3.2" fill="${color}" />
+    `;
+  };
 
-  document.getElementById('kpi-strip').innerHTML = `
-    <div class="kpi"><div class="kpi-k"><span>Open Cases</span></div><div class="kpi-v">${openCases}</div><div class="kpi-s">${(desk.cases||[]).length} total in Postgres</div></div>
-    <div class="kpi ${pendingApp?'warn':''}"><div class="kpi-k"><span>T2 Approvals</span></div><div class="kpi-v">${pendingApp}</div><div class="kpi-s">${pendingApp?'Action needed in Alerts & Cases':'Clear'}</div></div>
-    <div class="kpi"><div class="kpi-k"><span>SOC Alerts</span></div><div class="kpi-v">${C.fmt(svcs.nocobase?.alerts_count ?? (desk.alerts||[]).length)}</div><div class="kpi-s">T1 avg conf: ${desk.t1_stats?.avg_confidence ?? 0}%</div></div>
-    <div class="kpi"><div class="kpi-k"><span>n8n Runs</span></div><div class="kpi-v">${C.fmt(desk.soar_stats?.total_runs ?? svcs.nocobase?.runs_count)}</div><div class="kpi-s">${desk.soar_stats?.error_runs ?? 0} errors · ${desk.soar_stats?.avg_duration_ms ?? 0}ms avg</div></div>
-    <div class="kpi"><div class="kpi-k"><span>Purple Score</span></div><div class="kpi-v">${latestPf ? latestPf.overall_score_pct + '%' : '—'}</div><div class="kpi-s">${ops.mitre?.verified_techniques_count ?? 0}/${ops.mitre?.covered_techniques_count ?? 0} ATT&amp;CK verified</div></div>
-    <div class="kpi"><div class="kpi-k"><span>Sigma DaC</span></div><div class="kpi-v">${(desk.sigma_rules||[]).length}</div><div class="kpi-s">${latestDeploy ? 'SHA ' + C.esc(latestDeploy.commit_sha) : 'GitOps ready'}</div></div>
-  `;
+  const db = document.getElementById('node-daybreak');
+  const ing = document.getElementById('node-ingress');
+  const ec = document.getElementById('node-eclipse');
+  const br = document.getElementById('node-bridge');
+  let html = '';
 
-  document.getElementById('range-mode-pill').textContent = `mode: ${rng.mode || 'unknown'}`;
-  document.getElementById('vm-grid').innerHTML = (rng.vms || []).map(vm => `
-    <div class="card card-pad" style="background:var(--bg);border-color:${vm.name==='purple-01'?'rgba(192,132,252,0.35)':'var(--border)'}">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-        <strong class="mono" style="color:#fff">${C.esc(vm.name)}</strong>
-        <span class="pill ${vm.state==='running'?'ok':'err'}">${C.esc(vm.state)}</span>
-      </div>
-      <div class="mono" style="font-size:11.5px;color:var(--blue)">${C.esc(vm.ip)} · ${C.esc(vm.os)}</div>
-      <div style="font-size:11.5px;color:var(--muted);margin:5px 0 10px">${C.esc(vm.role)}</div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap">
-        <a class="btn sm" href="${C.esc(vm.guac_url)}" target="_blank" rel="noopener">${C.esc(vm.protocol)} ↗</a>
-        <a class="btn sm" href="https://pcap.frenzel.lol/sessions?expression=${encodeURIComponent('ip=='+vm.ip)}" target="_blank" rel="noopener">PCAP ↗</a>
-        <a class="btn sm" href="https://elastic.frenzel.lol/app/discover#/?_a=(query:(language:kuery,query:'host.name:%22${encodeURIComponent(vm.name)}%22'))" target="_blank" rel="noopener">Logs ↗</a>
-      </div>
-    </div>`).join('');
-
-  document.getElementById('ov-cases').innerHTML = (desk.cases || []).slice(0, 6).map(c => `
-    <div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid var(--border);cursor:pointer" onclick="switchView('ir');openCaseDrawer(${c.id})">
-      <div>
-        <div style="font-weight:600;color:#fff">${C.esc(c.title)}</div>
-        <div class="mono" style="font-size:11px;color:var(--muted)">${C.esc(c.case_key)} · ${C.esc(c.host_name||'range')} · ${C.relTime(c.updatedAt)}</div>
-      </div>
-      <span class="pill ${c.priority}">${C.esc(c.status)}</span>
-    </div>`).join('') || '<div style="color:var(--dim)">No cases yet.</div>';
-
-  document.getElementById('ov-runs').innerHTML = (desk.runs || []).slice(0, 6).map(r => `
-    <div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid var(--border)">
-      <div>
-        <div style="font-weight:600">${C.esc(r.workflow_name)}</div>
-        <div class="mono" style="font-size:11px;color:var(--muted)">${C.esc((r.summary||'').slice(0, 72))}</div>
-      </div>
-      <span class="pill ${r.status==='success'?'ok':'err'}">${C.esc(r.status)}</span>
-    </div>`).join('') || '<div style="color:var(--dim)">No automation runs yet.</div>';
-}
-
-function renderIR() {
-  const desk = S.desk || {};
-  const pending = (desk.approvals || []).filter(a => a.status === 'pending_approval');
-  document.getElementById('approvals-banner').innerHTML = pending.length ? `
-    <div class="card card-pad" style="border-color:rgba(251,191,36,0.5);background:rgba(245,158,11,0.06)">
-      <div class="sec-title" style="color:var(--amber);margin-bottom:8px">Pending Tier-2 Human Approvals (${pending.length})</div>
-      ${pending.map(a => `
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--border)">
-          <div>
-            <strong>${C.esc(a.action_type || a.action || 'Containment')}</strong> on <span class="mono" style="color:var(--blue)">${C.esc(a.target_host || a.target || '—')}</span>
-            <div style="font-size:11.5px;color:var(--muted)">${C.esc(a.reason || a.summary || '')}</div>
-          </div>
-          <div style="display:flex;gap:6px">
-            <button class="btn sm ok" onclick="decideApproval(${a.id}, true)">Approve &amp; Execute</button>
-            <button class="btn sm danger" onclick="decideApproval(${a.id}, false)">Reject</button>
-          </div>
-        </div>`).join('')}
-    </div>` : '';
-
-  document.getElementById('ir-cases-body').innerHTML = (desk.cases || []).map(c => `
-    <tr class="clickable" onclick="openCaseDrawer(${c.id})">
-      <td><div style="font-weight:600;color:#fff">${C.esc(c.title)}</div><div class="mono" style="font-size:10.5px;color:var(--dim)">${C.esc(c.case_key)} · ${C.relTime(c.updatedAt)}</div></td>
-      <td class="mono">${C.esc(c.host_name||'—')}</td>
-      <td><span class="pill">${C.esc(c.status)}</span></td>
-      <td><span class="pill ${c.ai_verdict==='true_positive'?'err':'blue'}">${C.esc(c.ai_verdict||'pending')}</span></td>
-      <td><span class="pill ${c.priority}">${C.esc(c.priority)}</span></td>
-    </tr>`).join('') || '<tr><td colspan="5" style="color:var(--dim)">No cases.</td></tr>';
-
-  const q = (document.getElementById('alert-q')?.value || '').toLowerCase();
-  const sev = (document.getElementById('alert-sev')?.value || '').toLowerCase();
-  const filtered = (desk.alerts || []).filter(a => {
-    if (sev && (a.severity || '').toLowerCase() !== sev) return false;
-    if (q) {
-      const hay = `${a.title} ${a.host_name} ${a.mitre_techniques} ${a.rule_name} ${a.status}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
-
-  document.getElementById('ir-alerts-body').innerHTML = filtered.slice(0, 60).map(a => `
-    <tr class="clickable" onclick="openAlertDrawer(${a.id})">
-      <td><div style="font-weight:600;color:#fff">${C.esc(a.title)}</div><div class="mono" style="font-size:10.5px;color:var(--dim)">${C.esc(a.mitre_techniques||'')} · ${C.relTime(a.detected_at || a.createdAt)}</div></td>
-      <td class="mono">${C.esc(a.host_name||'—')}</td>
-      <td><span class="pill ${a.severity}">${C.esc(a.severity)}</span></td>
-      <td><span class="pill">${C.esc(a.status)}</span></td>
-      <td><span class="pill ${a.status==='escalated'?'err':a.status==='closed'?'ok':'blue'}">${C.esc(a.risk_score ? 'Risk '+a.risk_score : a.status)}</span></td>
-    </tr>`).join('') || '<tr><td colspan="5" style="color:var(--dim)">No matching alerts.</td></tr>';
-}
-
-function openAlertDrawer(id) {
-  const a = (S.desk?.alerts || []).find(x => x.id === id);
-  if (!a) return;
-  const host = a.host_name || '';
-  const kql = a.drilldown_kql || (host ? `host.name:"${host}"` : '*');
-  const kUrl = a.kibana_url || a.drilldown_host_url || `https://elastic.frenzel.lol/app/discover#/?_a=(query:(language:kuery,query:'${encodeURIComponent(kql)}'))`;
-  const pUrl = `https://pcap.frenzel.lol/sessions?expression=${encodeURIComponent(a.source_ip ? 'ip=='+a.source_ip : '')}`;
-  openDrawer(a.title || 'Alert', `Alert #${a.id} · ${a.severity} · ${host} · ${a.detected_at || a.createdAt}`, `
-    <div style="display:flex;gap:6px;flex-wrap:wrap">
-      <span class="pill ${a.severity}">${C.esc(a.severity)}</span>
-      <span class="pill">${C.esc(a.status)}</span>
-      ${a.risk_score ? `<span class="pill purple">Risk ${a.risk_score}</span>` : ''}
-      ${a.mitre_techniques ? `<span class="pill blue">${C.esc(a.mitre_techniques)}</span>` : ''}
-    </div>
-    <div>
-      <div class="sec-title" style="margin-bottom:6px">Alert Message &amp; Telemetry Context</div>
-      <div class="code-box">${C.esc(a.message || a.pivots_md || 'No message details.')}</div>
-    </div>
-    ${a.drilldown_kql ? `<div><div class="sec-title" style="margin-bottom:6px">KQL Pivot Query</div><div class="code-box">${C.esc(a.drilldown_kql)}</div></div>` : ''}
-    <div style="display:flex;gap:6px;flex-wrap:wrap">
-      <a class="btn sm primary" href="${kUrl}" target="_blank" rel="noopener">Open in Kibana ↗</a>
-      ${a.drilldown_edr_url ? `<a class="btn sm" href="${C.esc(a.drilldown_edr_url)}" target="_blank" rel="noopener">EDR Pivot ↗</a>` : ''}
-      <a class="btn sm" href="${pUrl}" target="_blank" rel="noopener">Pivot Arkime PCAP ↗</a>
-      <button class="btn sm ok" onclick="updateAlert(${a.id}, 'acknowledged', true)">Ack + Sync Elastic</button>
-      <button class="btn sm" onclick="updateAlert(${a.id}, 'closed', true)">Close + Sync Elastic</button>
-      <button class="btn sm purple" onclick="retriageAlert(${a.id})">Re-Run T1 AI</button>
-      <button class="btn sm primary" onclick="escalateAlertToCase(${a.id})">Escalate -> Case</button>
-    </div>
-  `);
-}
-
-function openCaseDrawer(id) {
-  const c = (S.desk?.cases || []).find(x => x.id === id);
-  if (!c) return;
-  const notes = (S.desk?.notes || []).filter(n => n.case_id === id);
-  openDrawer(`${c.case_key} · ${c.title}`, `Case #${c.id} · ${c.host_name || 'range'} · ${c.status}`, `
-    <div style="display:flex;gap:6px;flex-wrap:wrap">
-      <span class="pill ${c.priority}">${C.esc(c.priority)}</span>
-      <span class="pill">${C.esc(c.status)}</span>
-      <span class="pill purple">AI: ${C.esc(c.ai_verdict||'pending')} (${c.ai_confidence||0}%)</span>
-    </div>
-    <div>
-      <div class="sec-title" style="margin-bottom:6px">Summary &amp; Triage Notes</div>
-      <div class="code-box">${C.esc(c.ai_triage_notes || c.summary || '—')}</div>
-    </div>
-    <div style="display:flex;gap:6px;flex-wrap:wrap">
-      <button class="btn sm ok" onclick="updateCase(${c.id}, 'closed')">Close Case</button>
-      <button class="btn sm" onclick="updateCase(${c.id}, 'in_progress')">Mark Investigating</button>
-      ${c.kibana_url ? `<a class="btn sm primary" href="${C.esc(c.kibana_url)}" target="_blank" rel="noopener">Kibana ↗</a>` : ''}
-    </div>
-    <div>
-      <div class="sec-title" style="margin-bottom:6px">Investigation Notes (${notes.length})</div>
-      ${notes.map(n => `<div class="code-box" style="margin-bottom:6px"><strong>${C.esc(n.author)}</strong> (${C.relTime(n.noted_at || n.createdAt)}):\n${C.esc(n.body)}</div>`).join('') || '<div style="color:var(--dim)">No notes yet.</div>'}
-      <div style="display:flex;gap:6px;margin-top:8px">
-        <input class="inp" id="case-note-in" placeholder="Add analyst note…" style="flex:1" />
-        <button class="btn sm primary" onclick="addCaseNote(${c.id})">Add Note</button>
-      </div>
-    </div>
-  `);
-}
-
-function renderSOAR() {
-  const desk = S.desk || {};
-  const t1 = desk.t1_stats || {};
-  const ss = desk.soar_stats || {};
-  document.getElementById('soar-kpis').innerHTML = `
-    <div class="kpi"><div class="kpi-k"><span>T1 Triaged Alerts</span></div><div class="kpi-v">${C.fmt(t1.total)}</div><div class="kpi-s">Pending: ${C.fmt(t1.pending)}</div></div>
-    <div class="kpi"><div class="kpi-k"><span>T1 TP Escalated</span></div><div class="kpi-v" style="color:var(--red)">${C.fmt(t1.tp_escalated)}</div><div class="kpi-s">Flagged malicious</div></div>
-    <div class="kpi"><div class="kpi-k"><span>T1 FP Auto-Closed</span></div><div class="kpi-v" style="color:var(--green)">${C.fmt(t1.fp_closed)}</div><div class="kpi-s">Avg conf: ${t1.avg_confidence||0}%</div></div>
-    <div class="kpi"><div class="kpi-k"><span>n8n Executions</span></div><div class="kpi-v">${C.fmt(ss.total_runs)}</div><div class="kpi-s">Success: ${C.fmt(ss.success_runs)} · Err: ${C.fmt(ss.error_runs)}</div></div>
-  `;
-  document.getElementById('soar-runs-body').innerHTML = (desk.runs || []).map(r => `
-    <tr>
-      <td><div style="font-weight:600;color:#fff">${C.esc(r.workflow_name)}</div><div class="mono" style="font-size:10.5px;color:var(--muted)">${C.esc((r.summary||'').slice(0, 90))}</div></td>
-      <td><span class="pill ${r.status==='success'?'ok':'err'}">${C.esc(r.status)}</span></td>
-      <td class="mono">${r.duration_ms ? r.duration_ms + 'ms' : '—'}</td>
-      <td class="mono" style="color:var(--dim)">${C.relTime(r.started_at || r.createdAt)}</td>
-    </tr>`).join('') || '<tr><td colspan="4" style="color:var(--dim)">No runs recorded.</td></tr>';
-}
-
-function renderPurple() {
-  const ops = S.ops || {};
-  const desk = S.desk || {};
-  const latest = ops.purple?.latest_run;
-  const active = ops.purple?.active;
-
-  document.getElementById('pf-summary').textContent = active?.running
-    ? `Running campaign "${active.campaign_id}"…`
-    : latest
-      ? `Latest "${latest.campaign_id}" (${C.relTime(latest.finished_at)}): ${latest.overall_score_pct}% · ${latest.detected_count}/${latest.total_steps} detected · median MTTD ${latest.median_mttd_sec ?? '—'}s`
-      : 'No PurpleForge runs yet.';
-
-  document.getElementById('pf-steps-mount').innerHTML = latest?.steps?.length ? `
-    <table>
-      <thead><tr><th>Technique</th><th>Target</th><th>Layers</th><th>Status</th></tr></thead>
-      <tbody>
-        ${latest.steps.map((st, idx) => `
-          <tr class="clickable" onclick="openStepAnatomy(${idx})">
-            <td><span class="mono" style="color:var(--blue)">${C.esc(st.technique_id)}</span> ${C.esc(st.name)}</td>
-            <td class="mono">${C.esc(st.target_host)}</td>
-            <td class="mono" style="font-size:10.5px">T:${st.telemetry_hits} N:${st.suricata_hits} S:${st.siem_alert_hits} B:${st.bus_verdict_hits}</td>
-            <td><span class="pill ${st.status==='detected'||st.status==='detected_full'?'ok':st.status==='detected_network_only'?'warn':st.status==='telemetry_only'?'blue':'err'}">${C.esc(st.status)}</span></td>
-          </tr>`).join('')}
-      </tbody>
-    </table>` : '<div style="color:var(--dim)">Run a campaign to see 6-layer step scoring.</div>';
-
-  const drills = desk.drills || [];
-  document.getElementById('drills-mount').innerHTML = drills.slice(0, 5).map(d => {
-    const revealed = d.status === 'revealed';
-    const gr = d.grade_json || {};
-    return `<div style="padding:8px 10px;border:1px solid var(--border);border-radius:7px;margin-bottom:7px;background:var(--bg)">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-        <div>
-          <strong class="mono">${C.esc(d.drill_id)}</strong> <span class="pill purple">${C.esc(d.difficulty)}</span>
-          <span class="pill ${revealed?'ok':'warn'}">${C.esc(d.status)}</span>
-        </div>
-        ${!revealed
-          ? `<button class="btn sm ok" onclick="revealDrill('${C.esc(d.drill_id)}')">Reveal &amp; Grade</button>`
-          : `<span class="mono" style="font-size:11px;color:var(--green)">${C.esc(gr.hidden_title||'Revealed')} · SOC ${gr.soc_score_pct??0}%</span>`}
-      </div>
-      ${revealed ? `<div class="mono" style="font-size:11px;color:var(--muted);margin-top:5px">Ground Truth: ${(gr.ground_truth_steps||[]).join(', ')}</div>` : `<div style="font-size:11px;color:var(--muted);margin-top:4px">Started ${C.relTime(d.started_at)} — Investigate in Alerts, Kibana &amp; Arkime PCAP before revealing!</div>`}
-    </div>`;
-  }).join('') || '<div style="color:var(--dim)">No blind drills yet. Click "Start Blind Drill" to test your investigation skills!</div>';
-
-  const m = ops.mitre || {};
-  document.getElementById('mitre-mount').innerHTML = (m.tactics || []).filter(t => t.techniques.length).map(t => `
-    <div class="mitre-col">
-      <div class="mono" style="font-size:10px;color:var(--dim);margin-bottom:8px;text-transform:uppercase">${C.esc(t.tactic)} (${t.techniques.length})</div>
-      ${t.techniques.map(tc => `
-        <div class="mitre-tile ${C.esc(tc.validation_status)}" onclick="openTechniqueAnatomy('${C.esc(tc.id)}')">
-          <div style="display:flex;justify-content:space-between;align-items:center">
-            <span class="mono" style="font-weight:700;color:#fff;font-size:11.5px">${C.esc(tc.id)}</span>
-            <span class="mono" style="font-size:10px;color:var(--muted)">${tc.last_mttd_sec!=null ? tc.last_mttd_sec+'s' : tc.rules_count+'r'}</span>
-          </div>
-          <div style="color:var(--muted);font-size:11px;margin-top:2px">${C.esc(tc.name)}</div>
-        </div>`).join('')}
-    </div>`).join('');
-
-  document.getElementById('writeups-mount').innerHTML = (desk.writeups || []).map(w => `
-    <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)">
-      <div>
-        <strong style="color:#fff">${C.esc(w.title)}</strong>
-        <div class="mono" style="font-size:11px;color:var(--muted)">${C.esc(w.date)} · ${(w.techniques||[]).join(', ') || 'Full Kill-Chain'}</div>
-      </div>
-      <a class="btn sm" href="${C.esc(w.github_url)}" target="_blank" rel="noopener">Read Writeup ↗</a>
-    </div>`).join('') || '<div style="color:var(--dim)">Writeups from `purple-writeups` will appear here automatically.</div>';
-}
-
-function openStepAnatomy(idx) {
-  const st = S.ops?.purple?.latest_run?.steps?.[idx];
-  if (!st) return;
-  const host = st.target_host || '';
-  const kDisc = `https://elastic.frenzel.lol/app/discover#/?_a=(query:(language:kuery,query:'host.name:%22${encodeURIComponent(host)}%22'))`;
-  const arkimeUrl = st.arkime_pcap_url || `https://pcap.frenzel.lol/sessions`;
-  openDrawer(`${st.technique_id} · ${st.name}`, `Target: ${host} · Status: ${st.status} · Run: ${st.run_id}`, `
-    <div class="layer-strip">
-      <div class="layer-box ${st.telemetry_hits>0?'hit':'miss'}"><div class="mono" style="font-size:10px;color:var(--dim)">1. HOST TELEMETRY</div><strong>${st.telemetry_hits} hits</strong><div class="mono" style="font-size:10.5px">${st.telemetry_mttd_sec??'—'}s</div></div>
-      <div class="layer-box ${st.suricata_hits>0?'hit':'miss'}"><div class="mono" style="font-size:10px;color:var(--dim)">2. NETWORK / PCAP</div><strong>${st.suricata_hits} IDS hits</strong><div class="mono" style="font-size:10.5px"><a href="${arkimeUrl}" target="_blank">Arkime PCAP ↗</a></div></div>
-      <div class="layer-box ${st.siem_alert_hits>0?'hit':'miss'}"><div class="mono" style="font-size:10px;color:var(--dim)">3. SIEM EQL RULE</div><strong>${st.siem_alert_hits} alerts</strong><div class="mono" style="font-size:10.5px">${st.siem_mttd_sec??'—'}s</div></div>
-      <div class="layer-box ${st.bus_verdict_hits>0?'hit':'miss'}"><div class="mono" style="font-size:10px;color:var(--dim)">4. DETECTOR BUS</div><strong>${st.bus_verdict_hits} verdicts</strong><div class="mono" style="font-size:10.5px">${st.bus_mttd_sec??'—'}s</div></div>
-      <div class="layer-box ${st.t1_ai_verdict&&st.t1_ai_verdict!=='none'?'hit':'miss'}"><div class="mono" style="font-size:10px;color:var(--dim)">5. T1 AI TRIAGE</div><strong>${C.esc(st.t1_ai_verdict||'n/a')}</strong></div>
-      <div class="layer-box ${st.grr_flow_id?'hit':'miss'}"><div class="mono" style="font-size:10px;color:var(--dim)">6. GRR DFIR</div><strong>${st.grr_flow_id ? 'Captured' : 'Not run'}</strong></div>
-    </div>
-    ${st.why_it_works ? `<div><div class="sec-title" style="margin-bottom:5px">Why This Attack Works</div><div class="code-box">${C.esc(st.why_it_works)}</div></div>` : ''}
-    <div><div class="sec-title" style="margin-bottom:5px">Red Probe Output</div><div class="code-box">${C.esc(st.probe_stdout_snippet || '(no stdout)')}</div></div>
-    <div><div class="sec-title" style="margin-bottom:5px">Matched Blue Rules</div><div class="code-box">${C.esc((st.matched_rules||[]).join('\n') || 'None — detection engineering opportunity!')}</div></div>
-    ${st.detection_hint ? `<div><div class="sec-title" style="margin-bottom:5px">Detection Engineering &amp; Evasion Learning Hint</div><div class="code-box">${C.esc(st.detection_hint)}</div></div>` : ''}
-    <div style="display:flex;gap:8px;flex-wrap:wrap">
-      ${st.kibana_alert_url ? `<a class="btn sm primary" href="${C.esc(st.kibana_alert_url)}" target="_blank" rel="noopener">Kibana Alert ↗</a>` : ''}
-      <a class="btn sm" href="${kDisc}" target="_blank" rel="noopener">Kibana Discover ↗</a>
-      <a class="btn sm" href="${arkimeUrl}" target="_blank" rel="noopener">Arkime PCAP ↗</a>
-      ${st.grr_ui_url ? `<a class="btn sm ok" href="${C.esc(st.grr_ui_url)}" target="_blank" rel="noopener">GRR Flow ↗</a>` : ''}
-    </div>
-  `);
-}
-
-function openTechniqueAnatomy(tid) {
-  const tacs = S.ops?.mitre?.tactics || [];
-  let tc = null, tacName = '';
-  for (const t of tacs) {
-    const hit = t.techniques.find(x => x.id === tid);
-    if (hit) { tc = hit; tacName = t.tactic; break; }
+  // jumphost -> daybreak (vertical Tailscale ingress)
+  const ingTop = anchor(ing, 'center', 0);
+  const dbBot = anchor(db, 'center', 1);
+  if (ingTop && dbBot) {
+    html += `<line x1="${dbBot.x}" y1="${dbBot.y}" x2="${ingTop.x}" y2="${ingTop.y}" stroke="#60a5fa" stroke-opacity="0.35" stroke-width="1.6" stroke-dasharray="4 5" />`;
   }
-  if (!tc) return;
-  const kDisc = `https://elastic.frenzel.lol/app/security/alerts`;
-  openDrawer(`${tc.id} · ${tc.name}`, `Tactic: ${tacName} · Validation: ${tc.validation_status} · Max Sev: ${tc.max_severity}`, `
-    <div style="display:flex;gap:6px;flex-wrap:wrap">
-      <span class="pill ${tc.validation_status==='verified'?'ok':tc.validation_status==='missed'?'err':'blue'}">${C.esc(tc.validation_status)}</span>
-      <span class="pill">MTTD: ${tc.last_mttd_sec!=null ? tc.last_mttd_sec + 's' : 'untested'}</span>
-      <span class="pill">Last Tested: ${C.relTime(tc.last_tested)}</span>
-    </div>
-    <div>
-      <div class="sec-title" style="margin-bottom:6px">Enabled Detection Rules (${tc.rules_count})</div>
-      <div class="code-box">${C.esc((tc.rules||[]).join('\n') || 'None')}</div>
-    </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <a class="btn sm primary" href="https://attack.mitre.org/techniques/${C.esc(tc.id.replace('.','/'))}/" target="_blank" rel="noopener">MITRE ATT&amp;CK Spec ↗</a>
-      <a class="btn sm" href="${kDisc}" target="_blank" rel="noopener">Kibana Alerts ↗</a>
-      <a class="btn sm" href="https://github.com/PhilippFrenzel2005/soc-detections" target="_blank" rel="noopener">Edit in soc-detections ↗</a>
-    </div>
-  `);
-}
 
-function renderDaC() {
-  const desk = S.desk || {};
-  const q = (document.getElementById('dac-q')?.value || '').toLowerCase();
-  const rules = (desk.sigma_rules || []).filter(r => {
-    if (!q) return true;
-    return `${r.title} ${r.logsource} ${(r.mitre||[]).join(' ')} ${r.level}`.toLowerCase().includes(q);
+  // daybreak <-> eclipse (SIEM / OCSF / Fleetspeak backbone)
+  html += bezier(anchor(db, 'right', 0.42), anchor(ec, 'left', 0.36), '#60a5fa', 'flow-line', 0.78);
+  html += bezier(anchor(db, 'right', 0.62), anchor(ec, 'left', 0.60), '#4ade80', 'flow-line-slow', 0.62);
+
+  // br-soc-range -> each Cyber Range VM
+  const vmEls = stage.querySelectorAll('[data-topo-vm]');
+  const n = vmEls.length;
+  vmEls.forEach((el, idx) => {
+    const isPurple = el.dataset.topoVm === 'purple-01';
+    const running = el.dataset.vmState === 'running';
+    const color = !running ? '#f87171' : (isPurple ? '#c084fc' : '#4ade80');
+    const yFrac = n > 1 ? 0.22 + (idx / (n - 1)) * 0.56 : 0.5;
+    html += bezier(anchor(br, 'right', yFrac), anchor(el, 'left', 0.5), color, running ? 'flow-line' : '', running ? 0.76 : 0.35);
   });
 
-  document.getElementById('dac-deploys-mount').innerHTML = (desk.dac_deploys || []).slice(0, 6).map(d => `
-    <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)">
-      <div>
-        <span class="mono" style="color:var(--blue)">${C.esc(d.commit_sha)}</span>
-        <span style="color:var(--muted)"> · ${d.deployed_count} rules deployed (${d.pruned_count} pruned)</span>
-      </div>
-      <span class="pill ${d.status==='success'?'ok':'err'}">${C.relTime(d.deployed_at || d.createdAt)}</span>
-    </div>`).join('') || '<div style="color:var(--dim)">Push to `soc-detections` main to log live deploys here.</div>';
-
-  document.getElementById('dac-rules-body').innerHTML = rules.map(r => `
-    <tr>
-      <td><div style="font-weight:600;color:#fff">${C.esc(r.title)}</div><div class="mono" style="font-size:10.5px;color:var(--dim)">${C.esc(r.file)}</div></td>
-      <td><span class="pill ${r.level}">${C.esc(r.level)}</span></td>
-      <td class="mono">${C.esc(r.logsource)}</td>
-      <td class="mono">${(r.mitre||[]).map(m => `<span class="pill blue" style="margin-right:3px">${C.esc(m)}</span>`).join('') || '—'}</td>
-      <td><a class="btn sm" href="${C.esc(r.github_url)}" target="_blank" rel="noopener">GitHub ↗</a></td>
-    </tr>`).join('') || '<tr><td colspan="5" style="color:var(--dim)">No matching rules.</td></tr>';
+  svg.setAttribute('viewBox', `0 0 ${sr.width} ${sr.height}`);
+  svg.innerHTML = html;
 }
-
-function renderDFIR() {
-  const ops = S.ops || {};
-  document.getElementById('grr-mount').innerHTML = (ops.endpoints || []).map(ep => `
-    <div class="card card-pad">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-        <strong class="mono" style="color:#fff">${C.esc(ep.name)}</strong>
-        <span class="pill ${ep.grr?.online?'ok':'err'}">${ep.grr?.online?'GRR online':'offline'}</span>
-      </div>
-      <div class="mono" style="font-size:11px;color:var(--muted);margin-bottom:10px">${C.esc(ep.ip)} · ${C.esc(ep.grr?.client_id||'unregistered')}</div>
-      ${ep.grr?.client_id ? `
-        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
-          <button class="btn sm primary" onclick="runGrr('${C.esc(ep.grr.client_id)}','ListProcesses','${C.esc(ep.name)}')">Processes</button>
-          <button class="btn sm" onclick="runGrr('${C.esc(ep.grr.client_id)}','Netstat','${C.esc(ep.name)}')">Netstat</button>
-          <button class="btn sm" onclick="runGrr('${C.esc(ep.grr.client_id)}','Interrogate','${C.esc(ep.name)}')">Interrogate</button>
-        </div>` : ''}
-      ${(ep.grr?.recent_flows||[]).slice(0, 3).map(f => `
-        <div style="display:flex;justify-content:space-between;font-size:11px;padding:3px 0;border-top:1px solid var(--border)">
-          <span class="mono" style="cursor:pointer;color:var(--blue)" onclick="openGrrFlow('${C.esc(ep.grr.client_id)}','${C.esc(f.flow_id)}','${C.esc(f.name)}','${C.esc(ep.name)}','${C.esc(f.ui_url)}')">${C.esc(f.name)}</span>
-          <span class="mono" style="color:var(--muted)">${C.esc(f.state)}</span>
-        </div>`).join('')}
-    </div>`).join('');
-
-  document.getElementById('hosts-mount').innerHTML = (ops.hosts || []).map(h => `
-    <div class="card card-pad">
-      <div style="display:flex;justify-content:space-between;margin-bottom:8px"><strong>${C.esc(h.name)}</strong><span class="mono" style="color:var(--dim)">${C.esc(h.ip)}</span></div>
-      <div style="font-size:12px;color:var(--muted);margin-bottom:8px">RAM ${h.mem_used_gb}/${h.mem_total_gb} GB (${h.mem_pct}%)<div class="bar-t"><div class="bar-f" style="width:${h.mem_pct}%"></div></div></div>
-      <div style="font-size:12px;color:var(--muted);margin-bottom:8px">Disk ${h.disk_used_gb}/${h.disk_total_gb} GB (${h.disk_pct}%)<div class="bar-t"><div class="bar-f" style="width:${h.disk_pct}%"></div></div></div>
-      <div class="mono" style="font-size:11px;color:var(--dim)">Load ${h.load_1m} · Docker ${h.containers_running}/${h.containers_total} · Up ${C.esc(h.uptime)}</div>
-    </div>`).join('');
-
-  document.getElementById('ingest-mount').innerHTML = (ops.ingestion?.hosts || []).map(row => `
-    <tr>
-      <td class="mono" style="font-weight:600">${C.esc(row.host)}</td>
-      <td class="mono">${C.fmt(row.elastic_24h)}</td>
-      <td class="mono">${C.fmt(row.clickhouse_rows)}</td>
-      <td class="mono" style="color:var(--dim)">${C.esc(row.clickhouse_latest||'—')}</td>
-      <td><span class="pill ${row.status==='synced'?'ok':''}">${C.esc(row.status)}</span></td>
-    </tr>`).join('');
-}
+window.addEventListener('resize', () => requestAnimationFrame(drawTopologyLinks));
 
 function renderAll() {
-  const svcs = S.status?.services || {};
-  const rng = S.status?.range || {};
-  const desk = S.desk || {};
-  const ops = S.ops || {};
-  document.getElementById('nv-vms').textContent = `${rng.running??0}/${rng.total??4}`;
-  const openAlerts = (desk.alerts || []).filter(a => a.status !== 'closed').length;
-  const nvA = document.getElementById('nv-alerts');
-  nvA.textContent = openAlerts;
-  nvA.className = 'nav-cnt ' + (openAlerts > 0 ? 'warn' : 'ok');
-  document.getElementById('nv-runs').textContent = C.fmt(desk.soar_stats?.total_runs ?? svcs.nocobase?.runs_count ?? 0);
-  document.getElementById('nv-bas').textContent = ops.purple?.latest_run ? ops.purple.latest_run.overall_score_pct + '%' : '—';
-  document.getElementById('nv-dac').textContent = (desk.sigma_rules || []).length;
-  document.getElementById('nv-grr').textContent = `${svcs.grr?.online_count??0}/${svcs.grr?.clients_count??0}`;
-  document.getElementById('sync-meta').textContent = 'Live · ' + new Date().toLocaleTimeString();
+  const s = state.status?.services || {};
+  const r = state.status?.range || {};
+  const ops = state.ops || {};
+  state.rangeMode = r.mode || 'unknown';
 
-  renderSidebarApps();
-  renderOverview();
-  renderIR();
-  renderSOAR();
-  renderPurple();
-  renderDaC();
-  renderDFIR();
+  const grrOnline = s.grr?.online_count ?? s.grr?.clients_count ?? 0;
+  const grrTotal = s.grr?.clients_count ?? 0;
+  const pipes = ops.ingestion?.pipelines || [];
+
+  // Sidebar counters & all 12 SOC apps
+  document.getElementById('nv-vms').textContent = `${r.running ?? 0}/${r.total ?? 4}`;
+  document.getElementById('nv-grr').textContent = s.grr?.ok ? `${grrOnline}/${grrTotal}` : 'off';
+  document.getElementById('nv-bas').textContent = ops.purple?.latest_run ? `${ops.purple.latest_run.overall_score_pct}%` : '—';
+  document.getElementById('nv-pipes').textContent = `${pipes.filter(p => p.ok).length}/${pipes.length}`;
+  renderSidebarApps(s);
+
+  // Top KPI stats (no alert listing!)
+  document.getElementById('k-alerts').textContent = `${C.fmt(s.elastic?.alerts_count ?? 0)} alerts`;
+  document.getElementById('k-alerts-sub').textContent = `${C.fmt(s.elastic?.rules_count ?? 0)} rules · ${C.fmt(s.elastic?.ecs_docs ?? 0)} ECS docs`;
+  document.getElementById('k-grr').textContent = s.grr?.ok ? `${grrOnline} / ${grrTotal}` : 'Offline';
+  document.getElementById('k-grr-sub').textContent = s.grr?.ok ? 'Fleetspeak DFIR clients online' : 'GRR Admin UI unreachable';
+  document.getElementById('k-ocsf').textContent = C.fmt(s.clickhouse?.ocsf_events ?? 0);
+  document.getElementById('k-ocsf-sub').textContent = `${C.fmt(s.clickhouse?.detector_verdicts ?? 0)} detector bus verdicts`;
+  const m = ops.mitre || {};
+  const basPct = ops.purple?.latest_run ? `${ops.purple.latest_run.overall_score_pct}% BAS` : 'Ready';
+  document.getElementById('k-bas').textContent = `${r.running ?? 0}/${r.total ?? 4} VMs · ${m.verified_techniques_count ?? 0}/${m.covered_techniques_count ?? 0}`;
+  document.getElementById('k-gd-sub').textContent = `ATT&CK verified · ${basPct} · ${s.gdrive?.ok ? s.gdrive.free_tb + ' TiB free' : 'Drive unmounted'}`;
+
+  // Range firewall toggle (topbar + bridge)
+  const isAir = state.rangeMode === 'airgap';
+  const rb = document.getElementById('btn-range');
+  rb.innerHTML = `<span class="dot ${isAir ? 'ok' : 'warn'}"></span> Range: ${C.esc(state.rangeMode.toUpperCase())}`;
+  const fwBtn = document.getElementById('topo-fw-btn');
+  if (fwBtn) fwBtn.innerHTML = `<span class="dot ${isAir ? 'ok' : 'warn'}"></span> ${C.esc(state.rangeMode.toUpperCase())}`;
+  const brBox = document.getElementById('node-bridge');
+  if (brBox) brBox.classList.toggle('airgap', isAir);
+
+  // Topology status dots on daybreak & eclipse chips
+  ['elastic', 'grr', 'iris', 'n8n', 'opencti', 'bloodhound', 'caldera', 'vectr', 'arkime', 'cape', 'guacamole'].forEach(id => {
+    const d = document.getElementById('td-' + id);
+    if (d) d.className = 'dot ' + (s[id]?.ok ? 'ok' : 'err');
+  });
+  const arkDot = document.getElementById('td-arkime');
+  if (arkDot && arkDot.parentElement) {
+    arkDot.parentElement.title = (s.arkime?.viewer_ok && !s.arkime?.capture_ok)
+      ? 'Arkime PCAP — CAPTURE DOWN'
+      : (s.arkime?.ok ? 'Arkime PCAP — capturing' : 'Arkime PCAP — offline');
+  }
+
+  // Host stats inside topology cards
+  const hostMap = {};
+  (ops.hosts || []).forEach(h => { hostMap[h.name] = h; });
+  if (hostMap.daybreak) {
+    const h = hostMap.daybreak;
+    document.getElementById('topo-daybreak-stats').textContent = `RAM ${h.mem_used_gb}/${h.mem_total_gb} GB (${h.mem_pct}%) · Disk ${h.disk_pct}% · ${h.containers_running} containers`;
+  }
+  if (hostMap.eclipse) {
+    const h = hostMap.eclipse;
+    document.getElementById('topo-eclipse-stats').textContent = `RAM ${h.mem_used_gb}/${h.mem_total_gb} GB (${h.mem_pct}%) · Disk ${h.disk_pct}% · ${h.containers_running} containers`;
+  }
+
+  // Topology VM nodes (clickable RDP/SSH + GRR + Quick Triage)
+  const eps = ops.endpoints || [];
+  document.getElementById('topo-vm-count').textContent = `${r.running ?? 0}/${r.total ?? eps.length} running`;
+  document.getElementById('topo-vms').innerHTML = eps.map(ep => {
+    const grr = ep.grr;
+    const isPurple = ep.name === 'purple-01';
+    const isWin = (ep.os || '').toLowerCase().includes('win');
+    const running = ep.state === 'running';
+    const accent = isPurple ? 'accent-purple' : 'accent-green';
+    return `<div class="t-node vm-node ${accent}" data-topo-vm="${C.esc(ep.name)}" data-vm-state="${C.esc(ep.state)}">
+      <div class="t-node-top">
+        <div>
+          <div class="t-node-title">
+            <span class="dot ${running ? 'ok' : 'err'}"></span>
+            <span>${C.esc(ep.name)}</span>
+            <span class="mono" style="font-size:10.5px;color:var(--dim);font-weight:500">${C.esc(ep.ip)}</span>
+          </div>
+          <div class="t-node-sub" style="margin-top:2px">${C.esc(ep.role)}</div>
+        </div>
+        <span class="pill ${running ? 'ok' : ''}">${isWin ? 'Win' : 'Linux'} · ${C.esc(ep.state)}</span>
+      </div>
+      <div class="vm-meta">
+        <span class="pill ${ep.fleet?.status === 'online' ? 'ok' : ''}">Fleet: ${C.esc(ep.fleet?.status || 'n/a')}</span>
+        <span class="pill ${grr?.online ? 'ok' : ''}">GRR: ${grr?.online ? 'online' : 'offline'}</span>
+        ${ep.name === 'lin-srv01' ? '<span class="pill ok">Tetragon eBPF</span>' : ''}
+        ${ep.name === 'win-ws01' ? '<span class="pill">CAPEv2 target</span>' : ''}
+      </div>
+      <div class="chip-row">
+        <a class="chip rdp" href="${C.esc(ep.guac_url)}" target="_blank" rel="noopener">${C.esc(ep.protocol)} Console ↗</a>
+        ${grr ? `<a class="chip grr" href="${C.esc(grr.ui_url)}" target="_blank" rel="noopener">GRR Client ↗</a>
+                 <button class="chip" type="button" onclick="runGrr('${C.esc(grr.client_id)}','ListProcesses','${C.esc(ep.name)}')">Processes</button>
+                 <button class="chip" type="button" onclick="runGrr('${C.esc(grr.client_id)}','Netstat','${C.esc(ep.name)}')">Netstat</button>` : ''}
+        ${isPurple ? '<a class="chip" href="https://caldera.frenzel.lol/" target="_blank" rel="noopener">Caldera ↗</a>' : ''}
+      </div>
+    </div>`;
+  }).join('');
+
+  // 24h Alert Cadence sparkline + severity summary counts ONLY (no alert table)
+  const hourly = ops.alerts?.hourly_24h || [];
+  const maxH = Math.max(1, ...hourly.map(b => b.count || 0));
+  document.getElementById('spark-sum').textContent = `${C.fmt(hourly.reduce((a,b) => a + (b.count||0), 0))} in last 24h`;
+  document.getElementById('ov-spark').innerHTML = hourly.map(b => {
+    const h = b.count ? Math.max(14, Math.round((b.count / maxH) * 100)) : 6;
+    return `<div class="spark-b ${b.count === maxH && b.count > 0 ? 'hi' : ''}" style="height:${h}%" title="${b.count} alerts"></div>`;
+  }).join('');
+  const sev = ops.alerts?.by_severity || {};
+  document.getElementById('sev-summary').innerHTML = `
+    <span class="sev-pill sev-critical">Critical: ${C.fmt(sev.critical ?? 0)}</span>
+    <span class="sev-pill sev-high">High: ${C.fmt(sev.high ?? 0)}</span>
+    <span class="sev-pill sev-medium">Medium: ${C.fmt(sev.medium ?? 0)}</span>
+    <span class="sev-pill sev-low">Low: ${C.fmt(sev.low ?? 0)}</span>
+  `;
+
+  // Pipelines + Lakehouse/Cases stats
+  document.getElementById('ov-pipes').innerHTML = pipes.map(p =>
+    `<span class="pill ${p.ok ? 'ok' : ''}"><span class="dot ${p.ok ? 'ok' : 'err'}"></span>${C.esc(p.name)}</span>`
+  ).join('');
+  document.getElementById('ov-storage-line').textContent = s.gdrive?.ok
+    ? `Google Drive Lakehouse: ${s.gdrive.used_tb} / ${s.gdrive.total_tb} TiB (${s.gdrive.free_tb} TiB free)`
+    : 'Google Drive Lakehouse: unmounted';
+  document.getElementById('ov-cases-line').textContent = s.iris?.ok
+    ? `DFIR-IRIS: ${C.fmt(s.iris.cases_count)} cases · ${C.fmt(s.iris.alerts_count)} alerts · n8n: ${s.n8n?.active_workflows ?? 0}/${s.n8n?.total_workflows ?? 0} active`
+    : `DFIR-IRIS: offline · n8n: ${s.n8n?.active_workflows ?? 0}/${s.n8n?.total_workflows ?? 0} active`;
+
+  // GRR Banner + Endpoints view
+  const grrBanner = document.getElementById('grr-banner-pill');
+  grrBanner.className = 'pill ' + (s.grr?.ok ? 'ok' : '');
+  grrBanner.innerHTML = `<span class="dot ${s.grr?.ok ? 'ok' : 'err'}"></span>${s.grr?.ok ? `${grrOnline}/${grrTotal} clients online` : 'offline'}`;
+  if (s.grr?.ui_url) document.getElementById('grr-ui-link').href = s.grr.ui_url;
+
+  document.getElementById('ep-mount').innerHTML = eps.map(ep => {
+    const grr = ep.grr;
+    const recentFlows = (grr?.recent_flows || []).slice(0, 3);
+    return `<div class="ep-card">
+      <div class="app-top">
+        <div><strong>${C.esc(ep.name)}</strong> <span class="mono" style="color:var(--dim);font-size:11.5px">${C.esc(ep.ip)}</span></div>
+        <span class="pill ${ep.state === 'running' ? 'ok' : ''}">${C.esc(ep.state)}</span>
+      </div>
+      <div style="font-size:12px;color:var(--muted)">${C.esc(ep.role)}</div>
+      <div class="pipe-row">
+        <span class="pill ${ep.fleet?.status === 'online' ? 'ok' : ''}">Fleet: ${C.esc(ep.fleet?.status || 'n/a')}</span>
+        <span class="pill ${grr?.online ? 'ok' : ''}">GRR: ${grr?.online ? 'online' : 'offline'}</span>
+        ${grr?.client_id ? `<span class="pill">${C.esc(grr.client_id)}</span>` : ''}
+      </div>
+      ${grr?.last_seen ? `<div class="pal-sub">GRR last check-in: ${C.relTime(grr.last_seen)}</div>` : ''}
+      <div class="ep-actions">
+        ${grr ? `<button class="btn sm" onclick="runGrr('${C.esc(grr.client_id)}','ListProcesses','${C.esc(ep.name)}')">Processes</button>
+                 <button class="btn sm" onclick="runGrr('${C.esc(grr.client_id)}','Netstat','${C.esc(ep.name)}')">Netstat</button>
+                 <button class="btn sm" onclick="runGrr('${C.esc(grr.client_id)}','Interrogate','${C.esc(ep.name)}')">Interrogate</button>
+                 <button class="btn sm" onclick="runGrr('${C.esc(grr.client_id)}','CollectHardwareInfo','${C.esc(ep.name)}')">Hardware</button>
+                 <button class="btn sm" onclick="runGrr('${C.esc(grr.client_id)}','ListRunningServices','${C.esc(ep.name)}')">Services</button>
+                 <a class="btn sm" href="${C.esc(grr.ui_url)}" target="_blank" rel="noopener">GRR Client ↗</a>` : ''}
+        <a class="btn sm" href="${C.esc(ep.guac_url)}" target="_blank" rel="noopener">${C.esc(ep.protocol)} Console ↗</a>
+      </div>
+      ${recentFlows.length ? `<div class="grr-flows">
+        <div class="mono" style="font-size:10px;color:var(--dim);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:2px">Recent GRR Flows</div>
+        ${recentFlows.map(fl => `<div class="grr-flow-row">
+          <button type="button" onclick="openGrrFlow('${C.esc(grr.client_id)}','${C.esc(fl.flow_id)}','${C.esc(fl.name)}','${C.esc(ep.name)}','${C.esc(fl.ui_url)}')" style="background:none;border:none;color:var(--text);cursor:pointer;padding:0;font-size:11.5px;text-align:left;display:flex;align-items:center;gap:6px">
+            <span class="dot ${fl.state === 'TERMINATED' ? 'ok' : (fl.state === 'ERROR' ? 'err' : 'warn')}"></span>
+            <span class="mono">${C.esc(fl.name)}</span>
+          </button>
+          <span style="display:inline-flex;align-items:center;gap:6px">
+            <span class="pal-sub">${C.relTime(fl.started_at)}</span>
+            <a href="${C.esc(fl.ui_url)}" target="_blank" rel="noopener" class="pal-sub" style="text-decoration:none;color:var(--blue)">↗</a>
+          </span>
+        </div>`).join('')}
+      </div>` : ''}
+    </div>`;
+  }).join('');
+
+  // Purple & MITRE
+  const latest = ops.purple?.latest_run;
+  document.getElementById('pf-summary').textContent = latest
+    ? `Latest run "${latest.campaign_id}": ${latest.overall_score_pct}% detection score (${latest.detected_count}/${latest.total_steps} detected)`
+    : 'No campaign runs yet.';
+  document.getElementById('mitre-mount').innerHTML = (m.tactics || []).filter(t => t.techniques.length).map(t => `
+    <div style="background:#08090d;border:1px solid var(--border);border-radius:8px;padding:10px">
+      <div class="mono" style="font-size:10.5px;color:var(--dim);margin-bottom:8px;text-transform:uppercase">${C.esc(t.tactic)} (${t.techniques.length})</div>
+      ${t.techniques.map(tc => {
+        const vs = tc.validation_status;
+        const bg = vs === 'verified' ? 'rgba(74,222,128,0.12)'
+          : vs === 'network_only' ? 'rgba(251,191,36,0.13)'
+          : vs === 'missed' ? 'rgba(248,113,113,0.11)'
+          : 'rgba(255,255,255,0.04)';
+        const bd = vs === 'verified' ? 'rgba(74,222,128,0.38)'
+          : vs === 'network_only' ? 'rgba(251,191,36,0.45)'
+          : vs === 'missed' ? 'rgba(248,113,113,0.34)'
+          : 'var(--border)';
+        const badge = vs === 'verified' ? '<span class="mono" style="font-size:9.5px;color:var(--green)">verified</span>'
+          : vs === 'network_only' ? '<span class="mono" style="font-size:9.5px;color:var(--amber)">net-only</span>'
+          : vs === 'missed' ? '<span class="mono" style="font-size:9.5px;color:var(--red)">missed</span>'
+          : '';
+        return `<div style="padding:5px 7px;margin-bottom:5px;border-radius:5px;font-size:11.5px;background:${bg};border:1px solid ${bd}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+          <span class="mono" style="font-weight:600;color:#fff">${C.esc(tc.id)}</span>
+          ${badge}
+        </div>
+        <div style="color:var(--muted);font-size:11px">${C.esc(tc.name)}</div>
+      </div>`;
+      }).join('')}
+    </div>`).join('');
+
+  // Hosts & Ingestion
+  document.getElementById('hosts-mount').innerHTML = (ops.hosts || []).map(h => `
+    <div class="card card-pad">
+      <div class="app-top" style="margin-bottom:10px"><strong>${C.esc(h.name)}</strong><span class="mono" style="font-size:11px;color:var(--dim)">${C.esc(h.ip)}</span></div>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:8px">RAM ${h.mem_used_gb}/${h.mem_total_gb} GB (${h.mem_pct}%)<div class="bar-t"><div class="bar-f" style="width:${h.mem_pct}%"></div></div></div>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:8px">Disk ${h.disk_used_gb}/${h.disk_total_gb} GB (${h.disk_pct}%)<div class="bar-t"><div class="bar-f" style="width:${h.disk_pct}%"></div></div></div>
+      <div class="pal-sub">Load ${h.load_1m} · Docker ${h.containers_running}/${h.containers_total} · Up ${C.esc(h.uptime)}</div>
+    </div>`).join('');
+
+  document.getElementById('ingest-mount').innerHTML = (ops.ingestion?.hosts || []).map(row => `<tr>
+    <td class="mono" style="font-weight:600">${C.esc(row.host)}</td>
+    <td class="mono">${C.fmt(row.elastic_24h)}</td>
+    <td class="mono">${C.fmt(row.clickhouse_rows)}</td>
+    <td class="mono" style="color:var(--dim)">${C.esc(row.clickhouse_latest || '—')}</td>
+    <td><span class="pill ${row.status === 'synced' ? 'ok' : ''}">${C.esc(row.status)}</span></td>
+  </tr>`).join('');
+
+  document.getElementById('sync-meta').textContent = `Updated ${new Date().toLocaleTimeString()}`;
+  requestAnimationFrame(drawTopologyLinks);
 }
 
-// Actions
-async function setRangeMode(mode) {
-  toast(`Switching cyber range to ${mode.toUpperCase()}…`);
-  const r = await C.postAction('/api/actions/range-mode', { mode });
-  toast(r.ok ? `Range mode set to ${mode}` : (r.data.error || 'Failed'));
-  loadAll(true);
-}
-async function resetRangeSnapshot() {
-  const snap = document.getElementById('snap-sel').value;
-  if (!confirm(`Reset all 4 range VMs to snapshot "${snap}"?`)) return;
-  toast(`Resetting range to ${snap}…`);
-  const r = await C.postAction('/api/actions/range-reset', { snapshot: snap });
-  toast(r.ok ? `Range reset to ${snap}` : (r.data.error || 'Reset failed'));
-  loadAll(true);
-}
-async function updateAlert(id, status, syncElastic) {
-  const r = await C.postAction('/api/wb/alerts/update', { id, status, sync_elastic: !!syncElastic });
-  toast(r.ok ? `Alert #${id} -> ${status}` : (r.data.error || 'Failed'));
-  closeDrawer(); loadAll(true);
-}
-async function retriageAlert(id) {
-  const a = (S.desk?.alerts || []).find(x => x.id === id);
-  if (!a) return;
-  toast(`Running T1 AI Triage on Alert #${id}…`);
-  const r = await C.postAction('/api/wb/ai/triage', { alert_id: id, title: a.title, severity: a.severity, host_name: a.host_name, mitre_technique: a.mitre_technique });
-  toast(r.ok ? 'T1 AI Triage completed' : (r.data.error || 'Triage error'));
-  loadAll(true);
-}
-async function escalateAlertToCase(id) {
-  const a = (S.desk?.alerts || []).find(x => x.id === id);
-  if (!a) return;
-  const r = await C.postAction('/api/wb/cases/create', { alert_id: id, title: a.title, priority: a.severity || 'high', host_name: a.host_name, summary: a.ai_summary || a.summary || '', mitre_techniques: a.mitre_technique || '' });
-  toast(r.ok ? `Escalated Alert #${id} to Case ${r.data.case?.case_key || ''}` : (r.data.error || 'Failed'));
-  closeDrawer(); loadAll(true);
-}
-async function promptNewCase() {
-  const title = prompt('New Investigation Case Title:');
-  if (!title) return;
-  const host = prompt('Primary Host (e.g. win-dc01, win-ws01, lin-srv01):', 'win-dc01') || '';
-  const r = await C.postAction('/api/wb/cases/create', { title, host_name: host, priority: 'high' });
-  toast(r.ok ? 'Case created' : (r.data.error || 'Failed'));
-  loadAll(true);
-}
-async function updateCase(id, status) {
-  const r = await C.postAction('/api/wb/cases/update', { id, status });
-  toast(r.ok ? `Case #${id} -> ${status}` : (r.data.error || 'Failed'));
-  closeDrawer(); loadAll(true);
-}
-async function addCaseNote(caseId) {
-  const inp = document.getElementById('case-note-in');
-  const body = (inp?.value || '').trim();
-  if (!body) return;
-  const r = await C.postAction('/api/wb/cases/note', { case_id: caseId, body });
-  toast(r.ok ? 'Note added' : (r.data.error || 'Failed'));
-  loadAll(true).then(() => openCaseDrawer(caseId));
-}
-async function decideApproval(id, approved) {
-  toast(approved ? 'Executing approved containment…' : 'Rejecting action…');
-  const r = await C.postAction('/api/actions/adaptive-proxy', { response_action_id: id, decision: approved ? 'approve' : 'reject' });
-  toast(r.ok ? 'Decision processed' : (r.data.error || 'Failed'));
-  loadAll(true);
-}
-async function sendAiChat() {
-  const inp = document.getElementById('ai-chat-in');
-  const prompt = (inp.value || '').trim();
-  if (!prompt) return;
-  const log = document.getElementById('ai-chat-log');
-  log.innerHTML += `<div class="chat-msg user">${C.esc(prompt)}</div>`;
-  inp.value = '';
-  const btn = document.getElementById('ai-chat-btn');
-  btn.disabled = true;
-  const r = await C.postAction('/api/wb/ai/chat', { prompt });
-  btn.disabled = false;
-  log.innerHTML += `<div class="chat-msg ai">${C.esc(r.ok ? r.data.reply : ('Error: ' + (r.data.error || 'failed')))}</div>`;
-  log.scrollTop = log.scrollHeight;
-}
-async function simT1(scenario) {
-  toast(`Simulating ${scenario} alert into n8n T1 AI…`);
-  const r = await C.postAction('/api/actions/simulate-t1-alert', { scenario });
-  toast(r.ok ? `Simulated ${scenario} alert` : (r.data.error || 'Failed'));
-  setTimeout(() => loadAll(true), 2500);
-}
-async function runYaraHunt() {
-  const r = await C.postAction('/api/actions/yara-hunt', {});
-  toast(r.ok ? 'YARA hunt triggered' : (r.data.error || 'Failed'));
-}
-async function runPurpleCampaign() {
-  const cid = document.getElementById('pf-sel').value;
-  toast(`Starting PurpleForge "${cid}"…`);
-  const r = await C.postAction('/api/actions/purple-run', { campaign_id: cid });
-  toast(r.ok ? `Campaign "${cid}" running` : (r.data.error || 'Failed'));
-  setTimeout(() => loadAll(true), 2500);
-}
-async function startBlindDrill() {
-  const diff = document.getElementById('drill-diff').value;
-  toast(`Launching hidden ${diff} Blind Blue-Team Drill…`);
-  const r = await C.postAction('/api/wb/purple/drill/start', { difficulty: diff });
-  toast(r.ok ? r.data.message : (r.data.error || 'Failed'));
-  setTimeout(() => loadAll(true), 2000);
-}
-async function revealDrill(drillId) {
-  const notes = prompt('Optional: Write your investigation findings (which host/techniques did you spot?) before revealing:') || '';
-  const r = await C.postAction('/api/wb/purple/drill/reveal', { drill_id: drillId, analyst_notes: notes });
-  toast(r.ok ? 'Blind Drill Revealed & Graded!' : (r.data.error || 'Failed'));
-  loadAll(true);
-}
-async function runGrr(cid, flow, host) {
-  toast(`Launching GRR ${flow} on ${host}…`);
-  const r = await C.postAction('/api/actions/grr-triage', { client_id: cid, flow_name: flow });
-  if (!r.ok) { toast(r.data.error || 'GRR error'); return; }
-  openGrrFlow(cid, r.data.flow_id, flow, host, r.data.ui_url);
-}
-function openGrrFlow(cid, fid, flow, host, uiUrl) {
-  openDrawer(`GRR ${flow} — ${host}`, `${cid} · Flow ${fid}`, '<div style="color:var(--muted)">Polling Fleetspeak results…</div>');
+function openGrrFlow(cid, flowId, flowName, host, uiUrl) {
+  document.getElementById('grr-overlay').classList.add('open');
+  document.getElementById('grr-title').textContent = `GRR ${flowName} — ${host}`;
+  document.getElementById('grr-sub').textContent = `${cid} · Flow ${flowId}`;
+  document.getElementById('grr-modal-open').href = uiUrl || `${C.GRR_URL}v2/clients/${cid}/flows/${flowId}`;
+  document.getElementById('grr-body').innerHTML = '<div style="color:var(--muted)">Loading GRR flow results…</div>';
+  clearInterval(grrTimer);
   const poll = async () => {
-    const r = await C.fetchGrrFlow(cid, fid);
-    if (!r.ok) { clearInterval(S.grrTimer); return; }
-    document.getElementById('dr-sub').textContent = `${r.data.flow_name} · ${r.data.state} · ${r.data.total_count} items`;
+    const r = await C.fetchGrrFlow(cid, flowId);
+    if (!r.ok) {
+      document.getElementById('grr-body').innerHTML = `<div style="color:var(--red)">${C.esc(r.data.error || 'Failed to fetch flow results')}</div>`;
+      clearInterval(grrTimer);
+      return;
+    }
+    document.getElementById('grr-sub').textContent = `${r.data.flow_name} · ${r.data.state} · ${r.data.total_count} items`;
     const items = r.data.results || [];
-    document.getElementById('dr-body').innerHTML = `
-      <div><a class="btn sm primary" href="${C.esc(uiUrl || (C.GRR_URL + 'v2/clients/' + cid + '/flows/' + fid))}" target="_blank" rel="noopener">Open in GRR ↗</a></div>
-      <div class="code-box">${items.length ? C.esc(JSON.stringify(items.slice(0, 20), null, 2)) : 'Waiting for check-in…'}</div>`;
-    if (r.data.state === 'TERMINATED' || r.data.state === 'ERROR') clearInterval(S.grrTimer);
+    document.getElementById('grr-body').innerHTML = items.length
+      ? `<pre class="mono" style="margin:0;white-space:pre-wrap;color:#d4d4d8">${C.esc(JSON.stringify(items.slice(0, 25), null, 2))}</pre>`
+      : `<div style="color:var(--muted)">Waiting for Fleetspeak check-in (${C.esc(r.data.state)})…</div>`;
+    if (r.data.state === 'TERMINATED' || r.data.state === 'ERROR') clearInterval(grrTimer);
   };
-  poll();
-  S.grrTimer = setInterval(poll, 2500);
+  poll(); grrTimer = setInterval(poll, 2500);
 }
 
-const initHash = (location.hash || '').replace('#', '');
-if (VIEW_TITLES[initHash]) switchView(initHash);
-loadAll(false);
-setInterval(() => loadAll(false), 30000);
+async function runGrr(cid, flow, host) {
+  toast(`Starting GRR ${flow} on ${host}…`);
+  const res = await C.postAction('/api/actions/grr-triage', { client_id: cid, flow_name: flow });
+  if (!res.ok) { toast(res.data.error || 'GRR action requires Authelia session'); return; }
+  openGrrFlow(cid, res.data.flow_id, flow, host, res.data.ui_url);
+}
+
+// Command Palette
+const palOv = document.getElementById('cmd-overlay');
+const palIn = document.getElementById('pal-in');
+const palList = document.getElementById('pal-list');
+const palCount = document.getElementById('pal-count');
+let palItems = [];
+let palIdx = 0;
+
+const PAL_ICONS = {
+  app: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>',
+  action: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+  view: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>',
+};
+
+function updatePalSelection() {
+  const nodes = palList.querySelectorAll('.pal-item');
+  nodes.forEach((n, i) => {
+    n.classList.toggle('sel', i === palIdx);
+    if (i === palIdx) n.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function renderPalette() {
+  const q = (palIn.value || '').trim().toLowerCase();
+  const svcs = state.status?.services || {};
+  const eps = state.ops?.endpoints || [];
+  const catalog = [
+    ...C.SOC_APPS.map(a => ({
+      group: 'SOC Applications',
+      kind: 'app',
+      ok: C.appOnline(a, svcs),
+      title: a.name,
+      sub: a.domain,
+      search: `${a.name} ${a.short} ${a.domain} ${a.tag} ${a.group} ${a.desc}`.toLowerCase(),
+      run: () => window.open(a.url, '_blank', 'noopener'),
+    })),
+    ...eps.map(ep => ({
+      group: 'Cyber Range VMs',
+      kind: 'app',
+      ok: ep.state === 'running',
+      title: `${ep.name} (${ep.protocol} Console)`,
+      sub: ep.ip,
+      search: `${ep.name} ${ep.ip} ${ep.role} ${ep.protocol} vm guacamole`.toLowerCase(),
+      run: () => window.open(ep.guac_url, '_blank', 'noopener'),
+    })),
+    { group: 'SOC Actions', kind: 'action', title: 'Run On-Demand YARA & Threat-Intel Hunt', sub: 'yara-hunt', search: 'run yara ioc hunt scan malware', run: () => triggerYara() },
+    { group: 'SOC Actions', kind: 'action', title: 'Run PurpleForge BAS Quick Smoke (4 Techniques)', sub: 'soc-purple', search: 'purpleforge bas attack validation smoke campaign', run: async () => { const r = await C.postAction('/api/actions/purple-run', { campaign_id: 'quick_smoke' }); toast(r.ok ? 'PurpleForge quick_smoke started' : (r.data.error || 'Failed')); } },
+    { group: 'SOC Actions', kind: 'action', title: `Toggle Range Firewall (Current: ${state.rangeMode.toUpperCase()})`, sub: 'rangectl', search: 'toggle range firewall nat airgap isolation', run: () => toggleRange() },
+    { group: 'SOC Actions', kind: 'action', title: 'Force Refresh All Live Telemetry', sub: 'sync', search: 'refresh sync reload status telemetry', run: () => refresh(true) },
+    { group: 'Views', kind: 'view', title: 'Topology & Stats', sub: '#overview', search: 'topology map vms stats overview', run: () => switchView('overview') },
+    { group: 'Views', kind: 'view', title: 'GRR DFIR & Endpoints', sub: '#endpoints', search: 'grr rapid response dfir endpoints vms fleetspeak', run: () => switchView('endpoints') },
+    { group: 'Views', kind: 'view', title: 'PurpleForge & MITRE ATT&CK', sub: '#purple', search: 'purple mitre attack matrix coverage', run: () => switchView('purple') },
+    { group: 'Views', kind: 'view', title: 'Pipelines & Hosts', sub: '#infra', search: 'pipelines tetragon ebpf clickhouse hosts', run: () => switchView('infra') },
+    { group: 'HomeLab', kind: 'app', ok: true, title: 'HomeLab Main Page', sub: 'lab.frenzel.lol', search: 'homelab lab main page hub train chat misc', run: () => window.open('https://lab.frenzel.lol/', '_blank', 'noopener') },
+    { group: 'GitOps Repos', kind: 'app', ok: true, title: 'homelab', sub: 'github.com/PhilippFrenzel2005/homelab', search: 'gitops repo github homelab infra soc', run: () => window.open('https://github.com/PhilippFrenzel2005/homelab', '_blank', 'noopener') },
+    { group: 'GitOps Repos', kind: 'app', ok: true, title: 'soc-detections', sub: 'github.com/PhilippFrenzel2005/soc-detections', search: 'gitops repo github soc detections sigma dac rules', run: () => window.open('https://github.com/PhilippFrenzel2005/soc-detections', '_blank', 'noopener') },
+    { group: 'GitOps Repos', kind: 'app', ok: true, title: 'purple-writeups', sub: 'github.com/PhilippFrenzel2005/purple-writeups', search: 'gitops repo github purple writeups bas reports', run: () => window.open('https://github.com/PhilippFrenzel2005/purple-writeups', '_blank', 'noopener') },
+  ];
+
+  palItems = catalog.filter(x => !q || x.search.includes(q));
+  palIdx = 0;
+  palCount.textContent = `${palItems.length}`;
+  palList.innerHTML = '';
+
+  if (!palItems.length) {
+    palList.innerHTML = '<div style="padding:26px;text-align:center;color:var(--dim);font-size:13px">No matching apps or commands.</div>';
+    return;
+  }
+
+  let lastGroup = '';
+  palItems.forEach((item, idx) => {
+    if (item.group !== lastGroup) {
+      lastGroup = item.group;
+      const gEl = document.createElement('div');
+      gEl.className = 'pal-group';
+      gEl.textContent = lastGroup;
+      palList.appendChild(gEl);
+    }
+    const row = document.createElement('div');
+    row.className = 'pal-item' + (idx === 0 ? ' sel' : '');
+    row.innerHTML = `
+      <span class="pal-item-l">
+        <span class="pal-ico">${PAL_ICONS[item.kind] || PAL_ICONS.view}</span>
+        ${item.kind === 'app' ? `<span class="dot ${item.ok ? 'ok' : 'err'}"></span>` : ''}
+        <span class="pal-title">${C.esc(item.title)}</span>
+      </span>
+      <span class="pal-item-r">
+        <span class="pal-sub">${C.esc(item.sub)}</span>
+        <span class="kbd pal-ret">↵</span>
+      </span>`;
+    row.onmouseenter = () => { palIdx = idx; updatePalSelection(); };
+    row.onclick = () => { palOv.classList.remove('open'); item.run(); };
+    palList.appendChild(row);
+  });
+}
+
+function openPalette() { palOv.classList.add('open'); palIn.value = ''; renderPalette(); setTimeout(() => palIn.focus(), 10); }
+document.getElementById('open-cmd').onclick = openPalette;
+palOv.onclick = (e) => { if (e.target === palOv) palOv.classList.remove('open'); };
+palIn.oninput = renderPalette;
+palIn.onkeydown = (e) => {
+  if (e.key === 'ArrowDown') { e.preventDefault(); if (palItems.length) { palIdx = (palIdx + 1) % palItems.length; updatePalSelection(); } }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); if (palItems.length) { palIdx = (palIdx - 1 + palItems.length) % palItems.length; updatePalSelection(); } }
+  else if (e.key === 'Enter' && palItems[palIdx]) { e.preventDefault(); const fn = palItems[palIdx].run; palOv.classList.remove('open'); fn(); }
+};
+document.getElementById('grr-close').onclick = () => { clearInterval(grrTimer); document.getElementById('grr-overlay').classList.remove('open'); };
+document.getElementById('grr-overlay').onclick = (e) => { if (e.target.id === 'grr-overlay') { clearInterval(grrTimer); e.target.classList.remove('open'); } };
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
+  else if (e.key === 'Escape') { palOv.classList.remove('open'); document.getElementById('grr-overlay').classList.remove('open'); clearInterval(grrTimer); }
+});
+
+async function triggerYara() {
+  toast('Triggering YARA & Threat-Intel hunt…');
+  const r = await C.postAction('/api/actions/yara-hunt');
+  toast(r.ok ? 'YARA hunt triggered on daybreak' : (r.data.error || 'Failed'));
+}
+async function toggleRange() {
+  const next = state.rangeMode === 'airgap' ? 'nat' : 'airgap';
+  toast(`Switching range firewall to ${next.toUpperCase()}…`);
+  const r = await C.postAction('/api/actions/range-mode', { mode: next });
+  toast(r.ok ? `Range set to ${next.toUpperCase()}` : (r.data.error || 'Failed'));
+  if (r.ok) refresh(true);
+}
+document.getElementById('btn-yara').onclick = triggerYara;
+document.getElementById('btn-range').onclick = toggleRange;
+document.getElementById('btn-refresh').onclick = () => refresh(true);
+document.getElementById('pf-run').onclick = async () => {
+  const cid = document.getElementById('pf-sel').value;
+  toast(`Starting PurpleForge ${cid}…`);
+  const r = await C.postAction('/api/actions/purple-run', { campaign_id: cid });
+  toast(r.ok ? `PurpleForge ${cid} started` : (r.data.error || 'Failed'));
+};
+
+async function refresh(force = false) {
+  try {
+    const res = await C.fetchAll(force);
+    if (res.status) state.status = res.status;
+    if (res.ops) state.ops = res.ops;
+    renderAll();
+  } catch (err) {
+    document.getElementById('sync-meta').textContent = 'Sync error';
+  }
+}
+
+switchView(resolveHashView(), false);
+refresh(false);
+setInterval(() => refresh(false), 30000);
 </script>
 </body>
 </html>

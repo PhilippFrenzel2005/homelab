@@ -333,6 +333,112 @@ def _check_nocobase(env: dict[str, str]) -> dict[str, Any]:
     return out
 
 
+def _check_iris(env: dict[str, str]) -> dict[str, Any]:
+    out: dict[str, Any] = {"ok": False, "cases_count": 0, "alerts_count": 0}
+    base = env.get("IRIS_URL", "http://127.0.0.1:8468").rstrip("/")
+    insecure = base.startswith("https://")
+    api_key = env.get("IRIS_API_KEY", "").strip()
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else None
+
+    authenticated = False
+    code, body = _http_get(f"{base}/api/versions", timeout=2.5, headers=headers, insecure=insecure)
+    if code == 200:
+        try:
+            data = json.loads(body)
+            if isinstance(data, dict) and (data.get("status") == "success" or "data" in data):
+                out["ok"] = True
+                authenticated = bool(api_key)
+        except (ValueError, TypeError):
+            if "iris" in body.lower() or "csrf_token" in body.lower():
+                out["ok"] = True
+
+    if not out["ok"]:
+        lc, lbody = _http_get(f"{base}/login", timeout=2.5, insecure=insecure)
+        if lc in (200, 302) and (
+            lc == 302 or "iris" in lbody.lower() or "csrf_token" in lbody.lower() or "login" in lbody.lower()
+        ):
+            out["ok"] = True
+
+    if authenticated and headers:
+        cc, cbody = _http_get(f"{base}/manage/cases/list", timeout=2.5, headers=headers, insecure=insecure)
+        if cc == 200:
+            try:
+                cdata = json.loads(cbody).get("data")
+                if isinstance(cdata, list):
+                    out["cases_count"] = sum(
+                        1
+                        for c in cdata
+                        if isinstance(c, dict)
+                        and not c.get("close_date")
+                        and str(c.get("state_name") or "").lower() != "closed"
+                    )
+                elif isinstance(cdata, dict):
+                    cases_list = cdata.get("cases") or cdata.get("data") or []
+                    if isinstance(cases_list, list):
+                        out["cases_count"] = sum(
+                            1
+                            for c in cases_list
+                            if isinstance(c, dict)
+                            and not c.get("close_date")
+                            and str(c.get("state_name") or "").lower() != "closed"
+                        )
+            except (ValueError, TypeError, AttributeError):
+                pass
+
+        ac, abody = _http_get(f"{base}/alerts/filter?per_page=1", timeout=2.5, headers=headers, insecure=insecure)
+        if ac == 200:
+            try:
+                adata = json.loads(abody).get("data")
+                if isinstance(adata, dict):
+                    if adata.get("total") is not None:
+                        out["alerts_count"] = int(adata["total"])
+                    elif isinstance(adata.get("alerts"), list):
+                        out["alerts_count"] = len(adata["alerts"])
+                elif isinstance(adata, list):
+                    out["alerts_count"] = len(adata)
+            except (ValueError, TypeError, AttributeError):
+                pass
+
+    return out
+
+
+def _extract_iris_csrf(html: str) -> str:
+    m = re.search(
+        r'<input[^>]*\bname=["\']csrf_token["\'][^>]*\bvalue=["\']([^"\']+)["\']',
+        html,
+        re.IGNORECASE,
+    )
+    if m:
+        return m.group(1)
+    m = re.search(
+        r'<input[^>]*\bvalue=["\']([^"\']+)["\'][^>]*\bname=["\']csrf_token["\']',
+        html,
+        re.IGNORECASE,
+    )
+    return m.group(1) if m else ""
+
+
+def _normalize_secure_cookie(raw_cookie: str) -> str:
+    parts = [p.strip() for p in raw_cookie.split(";") if p.strip()]
+    if not parts:
+        return ""
+    name_val = parts[0]
+    attrs: list[str] = []
+    has_httponly = False
+    for attr in parts[1:]:
+        k = attr.split("=", 1)[0].strip().lower()
+        if k in ("path", "domain", "secure", "samesite"):
+            continue
+        if k == "httponly":
+            has_httponly = True
+            continue
+        attrs.append(attr)
+    if has_httponly:
+        attrs.append("HttpOnly")
+    attrs.extend(["Path=/", "Secure", "SameSite=Lax"])
+    return "; ".join([name_val, *attrs])
+
+
 def _check_n8n(env: dict[str, str]) -> dict[str, Any]:
     out: dict[str, Any] = {"ok": False, "active_workflows": 0, "total_workflows": 0}
     code, body = _http_get("http://127.0.0.1:5678/healthz", timeout=2.5)
@@ -871,7 +977,7 @@ def build_mitre_coverage(
         matches = [v for k, v in verified_map.items() if k.startswith(prefix)]
         if not matches:
             return None
-        for pref_status in ("detected", "telemetry_only", "missed"):
+        for pref_status in ("detected", "detected_full", "detected_network_only", "telemetry_only", "missed"):
             hit = next((m for m in matches if m.get("status") == pref_status), None)
             if hit:
                 return hit
@@ -1543,8 +1649,9 @@ def fetch_grr_flow_results(client_id: str, flow_id: str, count: int = 40) -> tup
 
 def _collect_status() -> dict[str, Any]:
     env = _load_env()
-    with ThreadPoolExecutor(max_workers=18) as pool:
+    with ThreadPoolExecutor(max_workers=20) as pool:
         f_elastic = pool.submit(_check_elastic, env)
+        f_iris = pool.submit(_check_iris, env)
         f_ncb = pool.submit(_check_nocobase, env)
         f_n8n = pool.submit(_check_n8n, env)
         f_grr = pool.submit(_check_grr)
@@ -1569,6 +1676,7 @@ def _collect_status() -> dict[str, Any]:
             "timestamp": datetime.now(UTC).isoformat(),
             "services": {
                 "elastic": f_elastic.result(),
+                "iris": f_iris.result(),
                 "nocobase": f_ncb.result(),
                 "n8n": f_n8n.result(),
                 "grr": grr_res,
@@ -2772,6 +2880,89 @@ class PortalHandler(BaseHTTPRequestHandler):
                 self.send_header("Location", target)
             else:
                 self.send_header("Location", "/auth/login?local=1")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+
+        if path == "/api/sso/iris":
+            if not self._is_authelia_philipp():
+                self.send_response(403)
+                self.end_headers()
+                return
+            env = _load_env()
+            iris_base = env.get("IRIS_URL", "http://127.0.0.1:8468").rstrip("/")
+            user = env.get("IRIS_ADMIN_USER", "administrator")
+            pw = env.get("IRIS_ADMIN_PASSWORD", "")
+            raw_rd = (qs.get("redirect") or ["/"])[0]
+            target = (
+                raw_rd
+                if (
+                    raw_rd.startswith("/")
+                    and not raw_rd.startswith("//")
+                    and not raw_rd.startswith("/login")
+                    and not raw_rd.startswith("/sso")
+                )
+                else "/"
+            )
+            cj = http.cookiejar.CookieJar()
+            opener = urllib.request.build_opener(
+                urllib.request.HTTPSHandler(context=_INSECURE_SSL),
+                urllib.request.HTTPCookieProcessor(cj),
+                _NoRedirectHandler(),
+            )
+            post_cookies: list[str] = []
+            auth_ok = False
+            try:
+                login_url = f"{iris_base}/login"
+                with opener.open(login_url, timeout=8.0) as get_resp:
+                    login_html = get_resp.read(262144).decode("utf-8", errors="replace")
+                csrf_token = _extract_iris_csrf(login_html)
+                if csrf_token and pw:
+                    form_data = urllib.parse.urlencode(
+                        {"username": user, "password": pw, "csrf_token": csrf_token}
+                    ).encode("utf-8")
+                    post_req = urllib.request.Request(
+                        login_url,
+                        data=form_data,
+                        headers={
+                            "Content-Type": "application/x-www-form-urlencoded",
+                            "Referer": login_url,
+                        },
+                        method="POST",
+                    )
+                    resp_status = 0
+                    resp_location = ""
+                    try:
+                        with opener.open(post_req, timeout=8.0) as post_resp:
+                            resp_status = post_resp.status
+                            resp_location = post_resp.headers.get("Location") or ""
+                            post_cookies = post_resp.headers.get_all("Set-Cookie") or []
+                            post_resp.read(1024)
+                    except urllib.error.HTTPError as exc:
+                        resp_status = exc.code
+                        resp_location = exc.headers.get("Location") or ""
+                        post_cookies = exc.headers.get_all("Set-Cookie") or []
+                    redirect_path = urllib.parse.urlparse(resp_location).path if resp_location else ""
+                    if (
+                        resp_status in (301, 302, 303)
+                        and not redirect_path.rstrip("/").endswith("/login")
+                        and any(c.lstrip().startswith("session=") for c in post_cookies)
+                    ):
+                        auth_ok = True
+            except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException):
+                auth_ok = False
+                post_cookies = []
+
+            self.send_response(302)
+            if auth_ok:
+                for raw_c in post_cookies:
+                    norm = _normalize_secure_cookie(raw_c)
+                    if norm:
+                        self.send_header("Set-Cookie", norm)
+                self.send_header("Set-Cookie", "iris_sso_v1=1; Path=/; Max-Age=28800; SameSite=Lax; Secure")
+                self.send_header("Location", target)
+            else:
+                self.send_header("Location", "/login?local=1")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             return
