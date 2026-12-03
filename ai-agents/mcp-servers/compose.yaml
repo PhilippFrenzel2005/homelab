@@ -76,6 +76,33 @@ services:
       - "192.168.178.129:8801:6080"
       - "127.0.0.1:8801:6080"
 
+  mcp-keep:
+    build: ./services/keep-mcp
+    container_name: mcp-keep
+    restart: unless-stopped
+    environment:
+      - KEEP_INTERNAL_URL=http://soc-keep-backend:8080
+      - KEEP_API_KEY=${KEEP_API_KEY:-keep-noauth}
+      - KEEP_PUBLIC_URL=https://keep.frenzel.lol
+      - MCP_HOST=0.0.0.0
+      - MCP_PORT=8000
+    expose:
+      - "8000"
+    networks:
+      - default
+      - soc_automation
+
+  mcp-soc-tools:
+    build: ./services/soc-tools-mcp
+    container_name: mcp-soc-tools
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - .env
+    environment:
+      - MCP_HOST=0.0.0.0
+      - MCP_PORT=8807
+
   mcp-gateway:
     image: nginx:1.27-alpine
     container_name: mcp-gateway
@@ -86,6 +113,8 @@ services:
       - mcp-gcloud
       - mcp-github
       - mcp-browser
+      - mcp-keep
+      - mcp-soc-tools
     environment:
       - MCP_BEARER_TOKEN=${MCP_BEARER_TOKEN}
       - GITHUB_PERSONAL_ACCESS_TOKEN=${GITHUB_PERSONAL_ACCESS_TOKEN:-}

@@ -12,7 +12,7 @@ Self-hosted Google Colab GPU/TPU training orchestrator, Obsidian Web Studio, Ope
   - `mcp/` — `mcp-train` Streamable HTTP MCP server (`mcp_server.py`, 16 tools)
   - `store/` — SQLite WAL job/log/metric/chat/artifact persistence (`store.py`)
 - **`systemd/`** — `colab-train.service` & `mcp-train.service` unit templates
-- **`tests/`** — 25 unit tests covering API, CLI, runtime bridge, presets, and MCP tools
+- **`tests/`** — 32 unit tests covering API, CLI, runtime bridge, presets, and MCP tools
 
 ## Development
 ```bash
