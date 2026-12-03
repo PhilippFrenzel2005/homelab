@@ -844,7 +844,13 @@ class KeepClient:
 # ---------------------------------------------------------------------------
 
 
-def _openrouter_lm_node(name: str, openrouter_cred_id: str, model_id: str, pos: list[int]) -> dict[str, Any]:
+def _openrouter_lm_node(
+    name: str,
+    openrouter_cred_id: str,
+    model_id: str,
+    pos: list[int],
+    max_tokens: int = 16384,
+) -> dict[str, Any]:
     return {
         "name": name,
         "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
@@ -854,7 +860,7 @@ def _openrouter_lm_node(name: str, openrouter_cred_id: str, model_id: str, pos: 
             "model": model_id,
             "options": {
                 "temperature": 0.1,
-                "maxTokens": 4096,
+                "maxTokens": max_tokens,
             },
         },
         "credentials": {
@@ -2354,8 +2360,14 @@ return [{ json: item }];
         "6) Homelab SOC (/soc/mcp): query ClickHouse `soc.ocsf_events` telemetry, Detector Bus verdicts, and endpoint lineage.\n\n"
         "STRICT INVESTIGATION PROCEDURE:\n"
         "1. ALWAYS start by calling `keep_get_incident(incident_id)` to retrieve the Incident metadata and ALL linked alerts "
-        "(hosts, source/dest IPs, users, domains, file hashes, MITRE techniques, timestamps, and drilldown links).\n"
-        "2. Gather concrete evidence from the relevant MCPs (keep queries focused and fast; NEVER fabricate logs or URLs "
+        "(hosts, source/dest IPs, users, domains, file hashes, MITRE techniques, timestamps, and drilldown links). "
+        "Do NOT call `keep_list_alerts` redundantly once `keep_get_incident` has returned the linked alerts.\n"
+        "2. TOOL & REPORT EFFICIENCY BUDGET (critical for multi-host incidents):\n"
+        "   - Target **6-12 focused MCP tool calls total** (use `limit=10` on searches; deduplicate hosts/IPs/IOCs and "
+        "prioritize the highest-signal entities instead of running exhaustive loops over every alert).\n"
+        "   - Keep the final Markdown report crisp, high-signal, and scannable (**<= 900 words**), and publish it in a "
+        "**SINGLE** `keep_add_incident_report` call — NEVER split a report across multiple Activity comments.\n"
+        "3. Gather concrete evidence from the relevant MCPs (keep queries focused and fast; NEVER fabricate logs or URLs "
         "— explicitly note when a query returns 0 hits):\n"
         "   - Query Elastic SIEM (`elastic_host_activity` / `elastic_search_logs`) for host/process/user activity.\n"
         "   - Query Arkime PCAP (`arkime_search_sessions` / `arkime_host_connections`) for valid source/dest IPs.\n"
@@ -2365,7 +2377,7 @@ return [{ json: item }];
         "   - Query Homelab SOC verdicts/lineage/OCSF if relevant.\n"
         "   - If you observe a new lateral-movement or network connection between two hosts in Arkime/Elastic, "
         "call `keep_add_topology_link(source_service, target_service, protocol=...)` so the Keep Topology map reflects it.\n"
-        "3. MANDATORY FINAL STEP: Call `keep_add_incident_report(...)` on the exact `incident_id`.\n"
+        "4. MANDATORY FINAL STEP: Call `keep_add_incident_report(...)` ONCE on the exact `incident_id`.\n"
         "   This posts a formatted HTML report strictly as an Activity comment authored by 'AI Investigator' "
         "(NEVER create custom AI enrichment fields on the Incident header).\n"
         "   - In `initial` mode, include these sections:\n"

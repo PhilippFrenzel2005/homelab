@@ -350,10 +350,23 @@ def test_all_n8n_workflows_valid_no_iris_no_grr_execution() -> None:
         "Checks Performed & Links",
         "ui_url",
         "open until Philipp",
+        "TOOL & REPORT EFFICIENCY BUDGET",
+        "SINGLE",
     ):
         assert token in wf8_sys, f"Expected {token!r} in Workflow 08 systemMessage"
     assert wf8["connections"]["Respond 202 Accepted"]["main"][0][0]["node"] == "Wait for Attached Alerts"
     assert wf8["connections"]["Wait for Attached Alerts"]["main"][0][0]["node"] == "AI Incident Investigator"
+
+    # 11. All OpenRouter LLM nodes allocate >= 16384 maxTokens so reasoning + tool-call JSON never truncates
+    for ai_wf in (wf5, wf7, wf8):
+        lm_nodes = [
+            n for n in ai_wf["nodes"]
+            if n["type"] == "@n8n/n8n-nodes-langchain.lmChatOpenRouter"
+        ]
+        assert len(lm_nodes) == 1, f"Expected 1 OpenRouter LM node in {ai_wf['name']}"
+        assert lm_nodes[0]["parameters"]["options"]["maxTokens"] >= 16384, (
+            f"maxTokens too low in {ai_wf['name']} (risk of finish_reason=length mid-tool-call)"
+        )
 
 
 def test_native_keep_yaml_workflows_parse_cleanly() -> None:
