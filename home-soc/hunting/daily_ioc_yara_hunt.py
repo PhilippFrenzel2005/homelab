@@ -116,16 +116,25 @@ def _refresh_yara_rules() -> dict[str, Any]:
     compiled: list[Path] = []
     rule_count = 0
 
-    for src, dst in [
-        (YARA_FORGE_YAR, COMPILED_DIR / "yara-forge-core.yarc"),
-        (CUSTOM_YAR, COMPILED_DIR / "homelab_soc.yarc"),
-    ]:
-        if src.exists():
+    if YARA_FORGE_YAR.exists():
+        rule_count += sum(
+            1 for ln in YARA_FORGE_YAR.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.startswith("rule ")
+        )
+        forge_dst = COMPILED_DIR / "yara-forge-core.yarc"
+        subprocess.run(["yarac", "-w", str(YARA_FORGE_YAR), str(forge_dst)], check=True, timeout=120)
+        compiled.append(forge_dst)
+
+    custom_yar_files = sorted(
+        p for p in (YARA_ROOT / "custom").iterdir() if p.is_file() and p.suffix in {".yar", ".yara"}
+    )
+    if custom_yar_files:
+        for yf in custom_yar_files:
             rule_count += sum(
-                1 for ln in src.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.startswith("rule ")
+                1 for ln in yf.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.lstrip().startswith("rule ")
             )
-            subprocess.run(["yarac", "-w", str(src), str(dst)], check=True, timeout=120)
-            compiled.append(dst)
+        custom_dst = COMPILED_DIR / "homelab_soc.yarc"
+        subprocess.run(["yarac", "-w", *(str(p) for p in custom_yar_files), str(custom_dst)], check=True, timeout=120)
+        compiled.append(custom_dst)
 
     # Mirror compiled rules to 20 TiB Google Drive if mounted
     try:
